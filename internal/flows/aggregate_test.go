@@ -40,6 +40,47 @@ func TestAggregatorBidirectionalAndDeterministicReplay(t *testing.T) {
 	}
 }
 
+func TestAggregatorPreservesObservedInitiatorAcrossCanonicalDirections(t *testing.T) {
+	start := time.Date(2026, 8, 23, 12, 0, 0, 0, time.UTC)
+	aggregator, _ := New(4, time.Minute, 5*time.Minute)
+	first := flowEvent(start, "192.168.1.20", "192.168.1.10", 50000, 443)
+	first.TCPFlags = 16
+	reply := flowEvent(start.Add(time.Second), "192.168.1.10", "192.168.1.20", 443, 50000)
+	reply.TCPFlags = 16
+	_, _ = aggregator.Add(first)
+	_, _ = aggregator.Add(reply)
+
+	flushed := aggregator.FlushAll()
+	if len(flushed) != 2 {
+		t.Fatalf("flush count=%d want 2", len(flushed))
+	}
+	for _, event := range flushed {
+		if event.Metadata["flow_initiator_ip"] != "192.168.1.20" || event.Metadata["flow_initiator_port"] != 50000 || event.Metadata["flow_initiator_inferred"] != true {
+			t.Fatalf("initiator metadata=%#v", event.Metadata)
+		}
+	}
+	if flushed[0].Source.IP != "192.168.1.10" || flushed[1].Source.IP != "192.168.1.20" {
+		t.Fatalf("canonical directions were not emitted consistently: %#v", flushed)
+	}
+}
+
+func TestAggregatorRepairsInferredInitiatorFromTCPSYN(t *testing.T) {
+	start := time.Date(2026, 8, 23, 12, 0, 0, 0, time.UTC)
+	aggregator, _ := New(4, time.Minute, 5*time.Minute)
+	midstream := flowEvent(start, "192.168.1.20", "192.168.1.10", 443, 50000)
+	midstream.TCPFlags = 16
+	syn := flowEvent(start.Add(time.Second), "192.168.1.10", "192.168.1.20", 50000, 443)
+	syn.TCPFlags = 2
+	_, _ = aggregator.Add(midstream)
+	_, _ = aggregator.Add(syn)
+
+	for _, event := range aggregator.FlushAll() {
+		if event.Metadata["flow_initiator_ip"] != "192.168.1.10" || event.Metadata["flow_initiator_inferred"] != false {
+			t.Fatalf("initiator metadata was not repaired: %#v", event.Metadata)
+		}
+	}
+}
+
 func TestAggregatorBackpressureAndIdleFlush(t *testing.T) {
 	start := time.Now().UTC()
 	aggregator, _ := New(1, time.Second, time.Minute)

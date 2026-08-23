@@ -32,6 +32,9 @@ func runServer(parent context.Context, cfg config.Config) error {
 	}
 	defer store.Close()
 	store.ConfigureDetections(cfg.Detections.Rules)
+	if err := store.ConfigureGeoIP(cfg.Enrichment.GeoIP.DatabasePath, cfg.Enrichment.GeoIP.Source); err != nil {
+		return err
+	}
 	if err := postgres.Migrate(ctx, store.Pool()); err != nil {
 		return fmt.Errorf("apply migrations: %w", err)
 	}

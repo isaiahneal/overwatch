@@ -17,10 +17,11 @@ import (
 )
 
 type DecodeOptions struct {
-	SensorID      string
-	Interface     string
-	IncludeDNS    bool
-	RedactDomains bool
+	SensorID       string
+	Interface      string
+	IncludeDNS     bool
+	RedactDomains  bool
+	LocalAddresses []string
 }
 
 type ReplayStats struct {
@@ -162,16 +163,17 @@ func Decode(data []byte, observedAt time.Time, options DecodeOptions) (contracts
 	if event.Transport == "" && event.Source.IP == "" {
 		return contracts.Event{}, false
 	}
-	event.Direction = classifyDirection(event.Source.IP, event.Destination.IP)
+	event.Direction = classifyDirection(event.Source.IP, event.Destination.IP, options.LocalAddresses)
 	return event, true
 }
 
-func classifyDirection(source, destination string) string {
+func classifyDirection(source, destination string, localAddresses []string) string {
 	sourceIP, destinationIP := net.ParseIP(source), net.ParseIP(destination)
 	if sourceIP == nil || destinationIP == nil {
 		return "unknown"
 	}
-	sourceLocal, destinationLocal := isLocal(sourceIP), isLocal(destinationIP)
+	sourceLocal := isLocal(sourceIP) || containsAddress(localAddresses, sourceIP)
+	destinationLocal := isLocal(destinationIP) || containsAddress(localAddresses, destinationIP)
 	switch {
 	case sourceLocal && destinationLocal:
 		return "east-west"
@@ -184,8 +186,17 @@ func classifyDirection(source, destination string) string {
 	}
 }
 
+func containsAddress(addresses []string, target net.IP) bool {
+	for _, address := range addresses {
+		if parsed := net.ParseIP(address); parsed != nil && parsed.Equal(target) {
+			return true
+		}
+	}
+	return false
+}
+
 func isLocal(ip net.IP) bool {
-	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast()
+	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsMulticast() || ip.IsUnspecified() || ip.Equal(net.IPv4bcast)
 }
 
 func tcpFlags(tcp *layers.TCP) uint16 {

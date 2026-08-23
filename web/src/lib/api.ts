@@ -46,6 +46,48 @@ export interface Flow {
   first_seen: string;
   last_seen: string;
   direction: string;
+  initiator_ip: string;
+  initiator_port: number;
+  responder_ip: string;
+  responder_port: number;
+  initiator_packets: number;
+  responder_packets: number;
+  initiator_bytes: number;
+  responder_bytes: number;
+  initiator_inferred: boolean;
+  initiator: FlowEndpoint;
+  responder: FlowEndpoint;
+}
+
+export interface FlowEndpoint {
+  ip: string;
+  port: number;
+  asset_id?: string;
+  name: string;
+  device_type: string;
+  vendor?: string;
+  local: boolean;
+  geo: GeoLocation;
+}
+
+export interface GeoLocation {
+  scope: 'local' | 'external' | 'special' | 'unknown';
+  city?: string;
+  region?: string;
+  country?: string;
+  country_code?: string;
+  continent_code?: string;
+  latitude?: number;
+  longitude?: number;
+  approximate: boolean;
+  source?: string;
+  database_available: boolean;
+}
+
+export interface NetworkSuggestion {
+  interface: string;
+  address: string;
+  cidr: string;
 }
 
 export interface Alert {
@@ -70,7 +112,10 @@ export interface ScanRun {
   initiator: string;
   profile: string;
   authorized_scope: string;
-  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  actual_targets: string[];
+  exclusions: string[];
+  scanner_version?: string;
+  status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
   started_at: string;
   finished_at?: string;
   target_count: number;
@@ -162,6 +207,8 @@ export const api = {
     request<Page<Asset>>(`/api/v1/assets?limit=100&q=${encodeURIComponent(query)}`),
   asset: (id: string) => request<Asset>(`/api/v1/assets/${encodeURIComponent(id)}`),
   flows: () => request<Page<Flow>>('/api/v1/flows?limit=100'),
+  discoverySuggestions: () =>
+    request<{ items: NetworkSuggestion[] }>('/api/v1/discovery/suggestions'),
   alerts: () => request<Page<Alert>>('/api/v1/alerts?limit=100'),
   scans: () => request<Page<ScanRun>>('/api/v1/scans?limit=100'),
   sensors: () => request<{ items: Sensor[] }>('/api/v1/sensors'),

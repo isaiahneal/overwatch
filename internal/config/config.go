@@ -42,6 +42,7 @@ type Config struct {
 	Authentication   Authentication         `yaml:"authentication" json:"authentication"`
 	AI               AI                     `yaml:"ai" json:"ai"`
 	Adapters         Adapters               `yaml:"adapters" json:"adapters"`
+	Enrichment       Enrichment             `yaml:"enrichment" json:"enrichment"`
 }
 
 type Server struct {
@@ -99,6 +100,15 @@ type Adapters struct {
 	Suricata Adapter `yaml:"suricata" json:"suricata"`
 }
 
+type Enrichment struct {
+	GeoIP GeoIP `yaml:"geoip" json:"geoip"`
+}
+
+type GeoIP struct {
+	DatabasePath string `yaml:"database_path" json:"database_path"`
+	Source       string `yaml:"source" json:"source"`
+}
+
 type Privacy struct {
 	RetainPayloads     bool `yaml:"retain_payloads" json:"retain_payloads"`
 	RetainHTTPMetadata bool `yaml:"retain_http_metadata" json:"retain_http_metadata"`
@@ -129,7 +139,7 @@ func Default() Config {
 		Sensor:           Sensor{ID: "sensor-local", Name: "Local sensor", ControlPlaneURL: "http://127.0.0.1:7842", SpoolDirectory: "data/spool", SpoolMaxBytes: 64 << 20, QueueCapacity: 2048},
 		AuthorizedScopes: []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"},
 		ScanProfiles: map[string]ScanProfile{
-			"fast":     {Timeout: Duration(2 * time.Minute), BatchSize: 128, MaxParallelBatches: 1},
+			"fast":     {Timeout: Duration(3 * time.Minute), BatchSize: 256, MaxParallelBatches: 1},
 			"routine":  {Timeout: Duration(10 * time.Minute), BatchSize: 64, MaxParallelBatches: 2, ServiceDetection: true},
 			"thorough": {Timeout: Duration(30 * time.Minute), BatchSize: 32, MaxParallelBatches: 1, ServiceDetection: true},
 		},
@@ -138,6 +148,7 @@ func Default() Config {
 		Telemetry:      Telemetry{Enabled: true, Path: "/metrics"},
 		Authentication: Authentication{SensorTokens: map[string]string{}},
 		Adapters:       Adapters{Zeek: Adapter{Enabled: true}, Suricata: Adapter{Enabled: true}},
+		Enrichment:     Enrichment{GeoIP: GeoIP{DatabasePath: "data/geoip/dbip-city-lite.mmdb", Source: "DB-IP Lite"}},
 	}
 }
 
@@ -190,6 +201,9 @@ func applyEnvironment(cfg *Config) {
 	if token := os.Getenv("OVERCAST_SENSOR_TOKEN_HASH"); token != "" {
 		cfg.Authentication.SensorTokens[cfg.Sensor.ID] = token
 	}
+	if value := os.Getenv("OVERCAST_GEOIP_DATABASE_PATH"); value != "" {
+		cfg.Enrichment.GeoIP.DatabasePath = value
+	}
 }
 
 func (cfg Config) Validate() error {
@@ -216,7 +230,7 @@ func (cfg Config) Validate() error {
 		problems = append(problems, errors.New("sensor id, queue_capacity, or spool_max_bytes is invalid"))
 	}
 	if cfg.Capture.PayloadRetention || cfg.Privacy.RetainPayloads {
-		problems = append(problems, errors.New("packet payload retention is not supported in Phoenix alpha.1"))
+		problems = append(problems, errors.New("packet payload retention is not supported in Overcast alpha.1"))
 	}
 	for _, scope := range cfg.AuthorizedScopes {
 		if _, _, err := net.ParseCIDR(scope); err != nil {
@@ -242,7 +256,7 @@ func (cfg Config) Validate() error {
 		}
 	}
 	if cfg.AI.Enabled {
-		problems = append(problems, errors.New("AI providers are intentionally disabled in Phoenix alpha.1; deterministic summaries remain available"))
+		problems = append(problems, errors.New("AI providers are intentionally disabled in Overcast alpha.1; deterministic summaries remain available"))
 	}
 	return errors.Join(problems...)
 }

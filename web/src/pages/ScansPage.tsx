@@ -9,10 +9,15 @@ export function ScansPage() {
   const queryClient = useQueryClient();
   const scans = useQuery({ queryKey: queryKeys.scans, queryFn: api.scans });
   const config = useQuery({ queryKey: queryKeys.config, queryFn: api.config });
-  const [cidr, setCIDR] = useState('192.168.50.0/24');
-  const [profile, setProfile] = useState('routine');
+  const suggestions = useQuery({
+    queryKey: queryKeys.discoverySuggestions,
+    queryFn: api.discoverySuggestions,
+  });
+  const [cidr, setCIDR] = useState('');
+  const [profile, setProfile] = useState('fast');
+  const effectiveCIDR = cidr || suggestions.data?.items[0]?.cidr || '';
   const schedule = useMutation({
-    mutationFn: () => api.scheduleScan(cidr, profile),
+    mutationFn: () => api.scheduleScan(effectiveCIDR, profile),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.scans }),
   });
   const cancel = useMutation({
@@ -43,11 +48,29 @@ export function ScansPage() {
           <label>
             Network scope
             <input
-              value={cidr}
+              value={effectiveCIDR}
               onChange={(event) => setCIDR(event.target.value)}
               spellCheck={false}
             />
           </label>
+          {(suggestions.data?.items.length ?? 0) > 0 && (
+            <div className="detected-networks">
+              <span>Detected on this Mac</span>
+              {suggestions.data?.items.map((suggestion) => (
+                <button
+                  type="button"
+                  className={effectiveCIDR === suggestion.cidr ? 'active' : ''}
+                  key={`${suggestion.interface}-${suggestion.cidr}`}
+                  onClick={() => setCIDR(suggestion.cidr)}
+                >
+                  <strong>{suggestion.cidr}</strong>
+                  <small>
+                    {suggestion.interface} · {suggestion.address}
+                  </small>
+                </button>
+              ))}
+            </div>
+          )}
           <label>
             Inspection profile
             <select value={profile} onChange={(event) => setProfile(event.target.value)}>
@@ -73,7 +96,16 @@ export function ScansPage() {
             </span>
           </div>
           {schedule.isError && <InlineError message={schedule.error.message} />}
-          <button className="primary-button" type="submit" disabled={schedule.isPending}>
+          {schedule.isSuccess && (
+            <div className="schedule-success" role="status">
+              <CircleCheck aria-hidden="true" /> Discovery scheduled. Live status appears below.
+            </div>
+          )}
+          <button
+            className="primary-button"
+            type="submit"
+            disabled={schedule.isPending || !effectiveCIDR}
+          >
             {schedule.isPending ? (
               <CircleDashed className="spin" aria-hidden="true" />
             ) : (
@@ -109,41 +141,74 @@ export function ScansPage() {
         </header>
         {scans.isError && <InlineError message={scans.error.message} />}
         {(scans.data?.items ?? []).map((scan) => (
-          <article key={scan.id}>
-            <span className={`scan-status-icon ${scan.status}`}>
-              {scan.status === 'completed' ? (
-                <CircleCheck aria-hidden="true" />
-              ) : scan.status === 'running' ? (
-                <CircleDashed className="spin" aria-hidden="true" />
-              ) : (
-                <Radar aria-hidden="true" />
-              )}
-            </span>
-            <div className="scan-main">
-              <strong>{scan.authorized_scope}</strong>
-              <span>
-                {scan.profile} · {scan.target_count} targets · {scan.batch_count} batches
+          <div className={`scan-history-item ${scan.status}`} key={scan.id}>
+            <article>
+              <span className={`scan-status-icon ${scan.status}`}>
+                {scan.status === 'completed' ? (
+                  <CircleCheck aria-hidden="true" />
+                ) : scan.status === 'running' ? (
+                  <CircleDashed className="spin" aria-hidden="true" />
+                ) : (
+                  <Radar aria-hidden="true" />
+                )}
               </span>
-            </div>
-            <div className="scan-result">
-              <strong>{scan.discovered_assets}</strong>
-              <span>assets</span>
-            </div>
-            <div className="scan-time">
-              <strong>{scan.status}</strong>
-              <span>{relativeTime(scan.started_at)}</span>
-            </div>
-            {(scan.status === 'running' || scan.status === 'queued') && (
-              <button
-                type="button"
-                className="icon-button"
-                onClick={() => cancel.mutate(scan.id)}
-                aria-label={`Cancel scan ${scan.id}`}
-              >
-                <Square aria-hidden="true" />
-              </button>
+              <div className="scan-main">
+                <strong>{scan.authorized_scope}</strong>
+                <span>
+                  {scan.profile} · {scan.target_count} targets · {scan.batch_count} batches
+                </span>
+              </div>
+              <div className="scan-result">
+                <strong>{scan.discovered_assets}</strong>
+                <span>assets</span>
+              </div>
+              <div className="scan-time">
+                <strong>{scan.status}</strong>
+                <span>{relativeTime(scan.started_at)}</span>
+              </div>
+              {(scan.status === 'running' || scan.status === 'queued') && (
+                <button
+                  type="button"
+                  className="icon-button"
+                  onClick={() => cancel.mutate(scan.id)}
+                  aria-label={`Cancel scan ${scan.id}`}
+                >
+                  <Square aria-hidden="true" />
+                </button>
+              )}
+            </article>
+            <details className="scan-metadata">
+              <summary>Execution details</summary>
+              <div>
+                <span>
+                  <b>Backend</b>
+                  {scan.scanner_version ?? 'version unavailable'}
+                </span>
+                <span>
+                  <b>Validated targets</b>
+                  {scan.actual_targets.length}
+                </span>
+                <span>
+                  <b>Profile</b>
+                  {scan.profile}
+                </span>
+              </div>
+            </details>
+            {scan.errors.length > 0 && (
+              <details className="scan-error" open>
+                <summary>Scanner reported an error</summary>
+                <pre>{scan.errors.join('\n')}</pre>
+              </details>
             )}
-          </article>
+            {scan.warnings.length > 0 && (
+              <details className="scan-warning">
+                <summary>
+                  {scan.warnings.length} scanner warning{scan.warnings.length === 1 ? '' : 's'}
+                </summary>
+                <pre>{scan.warnings.join('\n')}</pre>
+              </details>
+            )}
+          </div>
         ))}
       </section>
     </div>

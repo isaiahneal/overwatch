@@ -25,8 +25,10 @@ These are release boundaries, not hidden production claims.
 8. Asset detail focuses on identity evidence, current addresses, services, and
    presence. Full DNS/peer/timeline/scan-history/note/tag editing views are
    incomplete.
-9. Topology is evidence-backed and accessible but advanced time/protocol/type
-   filters, focus expansion, and very-large-graph sampling controls remain.
+9. The Network Field is evidence-backed, directional, protocol-filterable, and
+   accessible. Very-large-graph sampling controls and active internet-hop route
+   probes remain. GeoIP is approximate and can show registration locations for
+   VPN, CDN, mobile, or anycast endpoints.
 10. Arbitrary time-range deletion, per-asset erasure preview, external-IP
     anonymization, notifications, and provider-neutral AI execution are absent.
 11. OpenAPI is checked in and served but client/server code generation and a

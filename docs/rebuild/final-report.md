@@ -1,17 +1,17 @@
-# Phoenix engineering report
+# Overcast engineering report
 
 ## Release outcome
 
 - Product: **Overcast**.
 - Version: **1.0.0-alpha.1**.
-- Codename: **Phoenix**.
+- Product identity: **Overcast**.
 - Date: 2026-08-23.
 - Status: coherent, runnable foundational alpha; not production-ready.
 - Repository: a new local `main` branch with no remote configured. The final
   commit identity is included in the handoff rather than embedded in its own
   commit.
 
-Phoenix establishes a working local-first network asset-intelligence and
+Overcast establishes a working local-first network asset-intelligence and
 detection platform from an empty workspace. The deterministic packet and log
 paths normalize evidence, authenticate it, persist it to PostgreSQL, reconcile
 asset identity, aggregate flows, emit explainable detections, update the REST
@@ -145,7 +145,7 @@ boundary.
 
 ### Database and identity
 
-- One checksummed, advisory-locked Phoenix migration for the normalized
+- One checksummed, advisory-locked Overcast migration for the normalized
   domains: principals/enrollment, sensors, networks/scopes, assets/interfaces,
   MAC/IP/hostnames, vendors, services/fingerprints, observations, flows,
   DNS/protocol metadata, rules/baselines/detections/alerts, scans/batches/
@@ -270,11 +270,24 @@ and nine explainable open signals. Re-loading is idempotent.
 
 ### UI path
 
-The production Go server served the optimized React build against real demo
-database queries. Desktop 1440x1000 and Pixel-sized Chromium both passed the
-overview, asset filters/address view/detail, critical-page accessibility,
-readiness, and thorough-discovery warning scenarios. The final production
-bundle is 304.25 kB JavaScript (91.96 kB gzip) and 37.55 kB CSS (8.89 kB gzip).
+The production Go server served the optimized React build against both the
+deterministic fixture and a real non-demo sensor dataset. Desktop 1440x1000 and
+Pixel-sized Chromium passed the overview, asset filters/address view/detail,
+endpoint trace/filter interactions, critical-page accessibility, readiness,
+and thorough-discovery warning scenarios. The final browser pass showed actual
+ARP/TCP/UDP conversations and approximate public endpoint locations with zero
+console errors or warnings.
+
+### Live sensor and attached-network discovery
+
+The tagged libpcap sensor captured the real macOS `en0` interface into the
+authenticated local control plane. The durable spool drained to zero, only the
+`sensor-local` identity remained after fixture reset, and remote internet
+addresses stayed distinct from the gateway's Ethernet identity. IPv4, global
+IPv6, multicast, broadcast, inbound, outbound, and east-west locality were
+checked against persisted flows. A bounded fast scan of `192.168.1.0/24`
+validated 254 targets in one batch, found two assets, and completed with no
+warnings or errors.
 
 ## Verification ledger
 
@@ -284,11 +297,11 @@ bundle is 304.25 kB JavaScript (91.96 kB gzip) and 37.55 kB CSS (8.89 kB gzip).
 | `go test -count=1 -json ./...` | 38 named Go tests passed; 1 database integration test skipped because this command intentionally omitted its opt-in database URL |
 | `make integration` | 1 PostgreSQL 18 integration test passed in 0.353 s; isolated schema created and removed |
 | `npm test -- --run` | 2 files, 3 component/API tests passed |
-| `make e2e` | 8/8 Playwright project tests passed: four scenarios on desktop and mobile; Axe A/AA clean; no browser console errors |
+| `make e2e` | 10/10 Playwright project tests passed: five scenarios on desktop and mobile; Axe A/AA clean; no browser console errors |
 | `make security` | `govulncheck` found no reachable vulnerabilities; npm audit found 0 vulnerabilities |
 | libpcap tagged test/build | Capture test passed; arm64 macOS sensor binary built; linker reported a harmless duplicate `-lpcap` warning |
 | `docker build` | Pass; image `sha256:9b3e815a201feaa30f5ccae29f92f162860f5fe8c20b8e9669d7ccaebca6ec67`, 41,019,661 bytes, user `overcast` |
-| PostgreSQL runtime | Healthy pinned container; server reported 18.6; migration current=1, pending=0 |
+| PostgreSQL runtime | Healthy pinned `overcast-postgres-1` container; server reported 18.6; migration current=3, pending=0 |
 | `overcast doctor` | 10 pass, 2 warnings: fixture-only default capture build and intentionally stopped control plane; read-only spool check proven |
 | naming scan | Zero predecessor-brand or misspelled-brand matches outside ignored build/dependency output |
 | `git diff --check` | Pass |
@@ -312,7 +325,7 @@ kernel-buffer, database-saturation, or 10k-asset browser claim is inferred.
    version as affected by GO-2026-5970. It was upgraded to v0.39.0; the final
    scan is clean.
 2. Expanded Axe checks found missing cell semantics in virtualized asset rows.
-   Rowgroup/cell roles were added; the final 8/8 browser run is clean.
+   Rowgroup/cell roles were added; the final 10/10 browser run is clean.
 3. The first final `make check` run reported two React hook stability warnings
    in the new filter path. The derived array is now memoized; the complete gate
    then passed.
@@ -333,7 +346,7 @@ kernel-buffer, database-saturation, or 10k-asset browser claim is inferred.
 - `VERSION`, `CHANGELOG.md`, `README.md`: release identity and operator entry.
 - `overcast.example.yaml`, `internal/config`: safe typed configuration.
 - `proto/overcast/v1/events.proto`, `pkg/contracts`: versioned event boundary.
-- `migrations/000001_phoenix.sql`, `internal/storage/postgres`: schema,
+- `migrations/000001_overcast.sql`, `internal/storage/postgres`: schema,
   migration, identity, ingestion, queries, retention, and integration coverage.
 - `internal/capture`, `internal/flows`, `internal/spool`, `internal/adapters`:
   sensor metadata path and failure handling.

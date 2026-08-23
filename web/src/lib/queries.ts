@@ -10,6 +10,7 @@ export const queryKeys = {
   scans: ['scans'] as const,
   sensors: ['sensors'] as const,
   config: ['config'] as const,
+  discoverySuggestions: ['discovery-suggestions'] as const,
 };
 
 export function useLiveUpdates(): 'connected' | 'reconnecting' | 'offline' {

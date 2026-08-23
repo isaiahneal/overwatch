@@ -5,12 +5,14 @@ import (
 	"fmt"
 
 	"github.com/isaiahneal/overcast/internal/config"
+	"github.com/isaiahneal/overcast/internal/enrichment"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Store struct {
 	pool           *pgxpool.Pool
 	detectionRules map[string]bool
+	geo            *enrichment.GeoResolver
 }
 
 func Open(ctx context.Context, cfg config.Database) (*Store, error) {
@@ -40,6 +42,15 @@ func (s *Store) ConfigureDetections(rules map[string]bool) {
 	}
 }
 
+func (s *Store) ConfigureGeoIP(path, source string) error {
+	resolver, err := enrichment.OpenGeoResolver(path, source)
+	if err != nil {
+		return err
+	}
+	s.geo = resolver
+	return nil
+}
+
 func (s *Store) detectionEnabled(ruleID string) bool {
 	if s.detectionRules == nil {
 		return true
@@ -47,4 +58,9 @@ func (s *Store) detectionEnabled(ruleID string) bool {
 	return s.detectionRules[ruleID]
 }
 
-func (s *Store) Close() { s.pool.Close() }
+func (s *Store) Close() {
+	if s.geo != nil {
+		_ = s.geo.Close()
+	}
+	s.pool.Close()
+}

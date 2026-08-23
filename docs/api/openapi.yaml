@@ -55,7 +55,13 @@ paths:
     get:
       operationId: listFlows
       responses:
-        "200": {description: Cursor-paginated bidirectional flows}
+        "200": {description: Cursor-paginated flows with canonical counters, observed initiator/responder direction, asset identities, device classes, and approximate local GeoIP enrichment}
+  /discovery/suggestions:
+    get:
+      operationId: listDiscoverySuggestions
+      description: Lists attached, authorized private IPv4 networks reduced to a bounded prefix for one-click discovery.
+      responses:
+        "200": {description: Authorized attached-network suggestions}
   /alerts:
     get:
       operationId: listAlerts

@@ -69,9 +69,17 @@ func (aggregator *Aggregator) Add(event contracts.Event) ([]contracts.Event, err
 		if len(aggregator.table) >= aggregator.maximum {
 			return flushed, ErrTableFull
 		}
-		item = &entry{key: key, base: event, firstSeen: event.ObservedAt, lastSeen: event.ObservedAt}
+		base := event
+		if !forward {
+			base.Source, base.Destination = base.Destination, base.Source
+		}
+		base.Metadata = cloneMetadata(event.Metadata)
+		setInitiatorMetadata(base.Metadata, event)
+		item = &entry{key: key, base: base, firstSeen: event.ObservedAt, lastSeen: event.ObservedAt}
 		item.base.Packets, item.base.Bytes, item.base.TCPFlags = 0, 0, 0
 		aggregator.table[key] = item
+	} else if metadataBool(item.base.Metadata, "flow_initiator_inferred") && reliableInitiator(event) {
+		setInitiatorMetadata(item.base.Metadata, event)
 	}
 	if event.ObservedAt.Before(item.firstSeen) {
 		item.firstSeen = event.ObservedAt
@@ -180,9 +188,31 @@ func canonicalKey(event contracts.Event) (string, bool) {
 }
 
 func cloneMetadata(source map[string]any) map[string]any {
-	result := make(map[string]any, len(source)+3)
+	result := make(map[string]any, len(source)+6)
 	for key, value := range source {
 		result[key] = value
 	}
 	return result
+}
+
+func setInitiatorMetadata(metadata map[string]any, event contracts.Event) {
+	metadata["flow_initiator_ip"] = event.Source.IP
+	metadata["flow_initiator_port"] = int(event.Source.Port)
+	metadata["flow_initiator_inferred"] = !reliableInitiator(event)
+}
+
+func reliableInitiator(event contracts.Event) bool {
+	if !strings.EqualFold(event.Transport, "tcp") {
+		return true
+	}
+	const (
+		tcpSYN = uint16(2)
+		tcpACK = uint16(16)
+	)
+	return event.TCPFlags&tcpSYN != 0 && event.TCPFlags&tcpACK == 0
+}
+
+func metadataBool(metadata map[string]any, key string) bool {
+	value, _ := metadata[key].(bool)
+	return value
 }

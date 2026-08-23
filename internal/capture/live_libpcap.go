@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 
 	"github.com/gopacket/gopacket/pcap"
@@ -22,6 +23,16 @@ type systemBackend struct{}
 func (systemBackend) Capture(ctx context.Context, options LiveOptions, emit func(contracts.Event) error) error {
 	if options.Interface == "" {
 		return errors.New("capture interface is required")
+	}
+	if networkInterface, lookupErr := net.InterfaceByName(options.Interface); lookupErr == nil {
+		if addresses, addressErr := networkInterface.Addrs(); addressErr == nil {
+			for _, address := range addresses {
+				host, _, splitErr := net.ParseCIDR(address.String())
+				if splitErr == nil {
+					options.DecodeOptions.LocalAddresses = append(options.DecodeOptions.LocalAddresses, host.String())
+				}
+			}
+		}
 	}
 	snapshotLength := options.SnapshotLength
 	if snapshotLength <= 0 || snapshotLength > 262144 {

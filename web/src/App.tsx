@@ -80,7 +80,7 @@ export function App() {
           </span>
           <span>
             <strong>Overcast</strong>
-            <small>Phoenix · alpha.1</small>
+            <small>Overcast · alpha.1</small>
           </span>
           <button
             type="button"
@@ -161,11 +161,11 @@ export function App() {
             />
           </label>
           <div className="topbar-state">
-            <span className={`connection-pill ${liveStatus}`}>
-              <i />
-              {liveStatus === 'connected' ? 'Live telemetry' : liveStatus}
-            </span>
-            <span className="divider" />
+            {liveStatus !== 'connected' && (
+              <span className={`connection-warning ${liveStatus}`}>
+                <i /> {liveStatus}
+              </span>
+            )}
             <span className="time-window">Last 24 hours</span>
           </div>
         </header>

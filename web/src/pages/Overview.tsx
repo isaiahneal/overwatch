@@ -1,8 +1,8 @@
 import type { LucideIcon } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
   ArrowUpRight,
-  Box,
   CircleAlert,
   Radar,
   Radio,
@@ -10,8 +10,10 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { Alert, Asset, Flow, ScanRun, Sensor, Summary } from '../lib/api';
-import { relativeTime } from '../lib/api';
+import { api, relativeTime } from '../lib/api';
+import { queryKeys } from '../lib/queries';
 import { Topology } from '../components/Topology';
+import { DeviceIcon } from '../components/DeviceIcon';
 
 type PageName = 'overview' | 'assets' | 'flows' | 'alerts' | 'scans' | 'sensors';
 
@@ -36,6 +38,19 @@ export function Overview({
   navigate,
   onSelectAsset,
 }: OverviewProps) {
+  const queryClient = useQueryClient();
+  const suggestions = useQuery({
+    queryKey: queryKeys.discoverySuggestions,
+    queryFn: api.discoverySuggestions,
+  });
+  const suggestedNetwork = suggestions.data?.items[0];
+  const discovery = useMutation({
+    mutationFn: () => api.scheduleScan(suggestedNetwork?.cidr ?? '', 'fast'),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.scans });
+      navigate('scans');
+    },
+  });
   const latestScan = scans[0];
   const sensor = sensors[0];
   return (
@@ -43,21 +58,34 @@ export function Overview({
       <section className="welcome-band">
         <div>
           <div className="eyebrow with-icon">
-            <Sparkles aria-hidden="true" /> Phoenix intelligence layer
+            <Sparkles aria-hidden="true" /> Overcast network intelligence
           </div>
           <h1>Your network, resolved.</h1>
           <p>
             Identity, behavior, and change—assembled from evidence your sensors actually observed.
           </p>
         </div>
-        <button type="button" className="primary-button scan-now" onClick={() => navigate('scans')}>
-          <Radar aria-hidden="true" /> Run discovery <ArrowUpRight aria-hidden="true" />
+        <button
+          type="button"
+          className="primary-button scan-now"
+          disabled={discovery.isPending}
+          onClick={() => (suggestedNetwork ? discovery.mutate() : navigate('scans'))}
+        >
+          <Radar className={discovery.isPending ? 'spin' : ''} aria-hidden="true" />
+          {discovery.isPending ? 'Discovering…' : 'Run discovery'}
+          {suggestedNetwork && <small>{suggestedNetwork.cidr}</small>}
+          <ArrowUpRight aria-hidden="true" />
         </button>
       </section>
+      {discovery.isError && (
+        <div className="discovery-error" role="alert">
+          Discovery could not start: {discovery.error.message}
+        </div>
+      )}
 
       <section className="metrics-grid" aria-label="Network summary">
         <Metric
-          icon={Box}
+          icon={NetworkIcon}
           label="Active assets"
           value={summary.active_assets}
           detail={`${String(summary.new_assets)} new today`}
@@ -94,15 +122,15 @@ export function Overview({
         />
       </section>
 
-      <section className="overview-grid">
-        <article className="panel topology-panel">
+      <section className="overview-grid network-first-grid">
+        <article className="panel topology-panel traffic-field-panel">
           <PanelHeader
             eyebrow="Observed relationships"
             title="Network field"
             action="Explore flows"
             onAction={() => navigate('flows')}
           />
-          <Topology assets={assets} flows={flows} onSelectAsset={onSelectAsset} />
+          <Topology flows={flows} onSelectAsset={onSelectAsset} />
         </article>
 
         <article className="panel signal-panel">
@@ -154,7 +182,7 @@ export function Overview({
             {assets.slice(0, 4).map((asset, index) => (
               <button type="button" key={asset.id} onClick={() => onSelectAsset(asset.id)}>
                 <span className={`device-glyph glyph-${String((index % 4) + 1)}`}>
-                  <Box aria-hidden="true" />
+                  <DeviceIcon type={asset.device_type} aria-hidden="true" />
                 </span>
                 <span>
                   <strong>{asset.display_name}</strong>
@@ -239,6 +267,8 @@ export function Overview({
     </div>
   );
 }
+
+const NetworkIcon = Radar;
 
 function Metric({
   icon: Icon,

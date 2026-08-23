@@ -26,6 +26,13 @@ func TestParseXML(t *testing.T) {
 	}
 }
 
+func TestParseXMLAcceptsNmapInertDoctype(t *testing.T) {
+	input := strings.Replace(fixtureXML, `<?xml version="1.0"?>`, `<?xml version="1.0"?>\n<!DOCTYPE nmaprun>`, 1)
+	if _, err := ParseXML(strings.NewReader(input)); err != nil {
+		t.Fatalf("real Nmap doctype was rejected: %v", err)
+	}
+}
+
 func TestRunnerCancellationStopsProcessGroup(t *testing.T) {
 	if testing.Short() {
 		t.Skip("process lifecycle test")
@@ -59,11 +66,19 @@ func TestParseXMLRejectsDeclarationsAndMalformedInput(t *testing.T) {
 }
 
 func TestArgumentsDoNotProvideRawPassthrough(t *testing.T) {
-	profile := Profile{Name: "routine", Timeout: time.Minute, HostTimeout: 10 * time.Second, BatchSize: 10, ParallelBatches: 1, ServiceDetection: true}
+	profile := Profile{Name: "routine", Timeout: time.Minute, HostTimeout: 2*time.Minute + 30*time.Second, BatchSize: 10, ParallelBatches: 1, ServiceDetection: true}
 	args := arguments(profile, []string{"192.168.1.1"})
 	joined := strings.Join(args, " ")
-	if !strings.Contains(joined, "-oX -") || !strings.HasSuffix(joined, "192.168.1.1") {
+	if !strings.Contains(joined, "-oX -") || !strings.Contains(joined, "--host-timeout 150s") || !strings.HasSuffix(joined, "192.168.1.1") {
 		t.Fatalf("unsafe or incomplete arguments: %v", args)
+	}
+}
+
+func TestFastArgumentsUseBoundedDiscoveryTiming(t *testing.T) {
+	profile := Profile{Name: "fast", Timeout: 3 * time.Minute, HostTimeout: 90 * time.Second, BatchSize: 256, ParallelBatches: 1}
+	joined := strings.Join(arguments(profile, []string{"192.168.1.1"}), " ")
+	if !strings.Contains(joined, "-sn -T4") {
+		t.Fatalf("fast discovery timing template missing: %s", joined)
 	}
 }
 

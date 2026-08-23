@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -37,10 +38,10 @@ func (s *Store) ListAssets(ctx context.Context, options storage.ListOptions) (co
 	}
 	rows, err := s.pool.Query(ctx, `SELECT a.id,a.display_name,a.device_type,COALESCE(a.vendor,''),a.identity_confidence,a.confidence_reason,a.first_seen,a.last_seen,a.tags,
 		ARRAY(SELECT DISTINCT m.address::text FROM mac_addresses m WHERE m.asset_id IN (SELECT child.id FROM assets child WHERE child.id=a.id OR child.merged_into_asset_id=a.id) ORDER BY m.address::text),
-		ARRAY(SELECT DISTINCT i.address::text FROM ip_address_observations i WHERE i.asset_id IN (SELECT child.id FROM assets child WHERE child.id=a.id OR child.merged_into_asset_id=a.id) AND i.current ORDER BY i.address::text),
+		ARRAY(SELECT DISTINCT host(i.address) FROM ip_address_observations i WHERE i.asset_id IN (SELECT child.id FROM assets child WHERE child.id=a.id OR child.merged_into_asset_id=a.id) AND i.current ORDER BY host(i.address)),
 		ARRAY(SELECT DISTINCT h.name FROM hostnames h WHERE h.asset_id IN (SELECT child.id FROM assets child WHERE child.id=a.id OR child.merged_into_asset_id=a.id) ORDER BY h.name)
 		FROM assets a WHERE a.merged_into_asset_id IS NULL
-		AND ($1='' OR a.display_name ILIKE '%%'||$1||'%%' OR EXISTS(SELECT 1 FROM ip_address_observations i WHERE i.asset_id=a.id AND i.address::text ILIKE '%%'||$1||'%%'))
+		AND ($1='' OR a.display_name ILIKE '%%'||$1||'%%' OR EXISTS(SELECT 1 FROM ip_address_observations i WHERE i.asset_id=a.id AND host(i.address) ILIKE '%%'||$1||'%%'))
 		AND ($2::timestamptz IS NULL OR (a.last_seen,a.id)<($2,$3))
 		ORDER BY a.last_seen DESC,a.id DESC LIMIT $4`, options.Query, cursorTime, cursorID, limit+1)
 	if err != nil {
@@ -113,7 +114,7 @@ func (s *Store) GetAsset(ctx context.Context, assetID string) (contracts.Asset, 
 	var asset contracts.Asset
 	err := s.pool.QueryRow(ctx, `SELECT a.id,a.display_name,a.device_type,COALESCE(a.vendor,''),a.identity_confidence,a.confidence_reason,a.first_seen,a.last_seen,a.tags,
 		ARRAY(SELECT DISTINCT m.address::text FROM mac_addresses m WHERE m.asset_id IN (SELECT child.id FROM assets child WHERE child.id=a.id OR child.merged_into_asset_id=a.id) ORDER BY m.address::text),
-		ARRAY(SELECT DISTINCT i.address::text FROM ip_address_observations i WHERE i.asset_id IN (SELECT child.id FROM assets child WHERE child.id=a.id OR child.merged_into_asset_id=a.id) AND i.current ORDER BY i.address::text),
+		ARRAY(SELECT DISTINCT host(i.address) FROM ip_address_observations i WHERE i.asset_id IN (SELECT child.id FROM assets child WHERE child.id=a.id OR child.merged_into_asset_id=a.id) AND i.current ORDER BY host(i.address)),
 		ARRAY(SELECT DISTINCT h.name FROM hostnames h WHERE h.asset_id IN (SELECT child.id FROM assets child WHERE child.id=a.id OR child.merged_into_asset_id=a.id) ORDER BY h.name)
 		FROM assets a WHERE a.id=$1 AND a.merged_into_asset_id IS NULL`, assetID).Scan(&asset.ID, &asset.DisplayName, &asset.DeviceType, &asset.Vendor, &asset.IdentityConfidence, &asset.ConfidenceReason, &asset.FirstSeen, &asset.LastSeen, &asset.Tags, &asset.MACs, &asset.IPs, &asset.Hostnames)
 	if err == pgx.ErrNoRows {
@@ -144,7 +145,7 @@ func (s *Store) ListFlows(ctx context.Context, options storage.ListOptions) (con
 	if err != nil {
 		return contracts.Page[contracts.Flow]{}, err
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id,sensor_id,protocol,source_ip::text,source_port,destination_ip::text,destination_port,packets_forward,packets_reverse,bytes_forward,bytes_reverse,first_seen,last_seen,direction FROM flows WHERE ($1::timestamptz IS NULL OR (last_seen,id)<($1,$2)) ORDER BY last_seen DESC,id DESC LIMIT $3`, cursorTime, cursorID, limit+1)
+	rows, err := s.pool.Query(ctx, `SELECT id,sensor_id,protocol,host(source_ip),source_port,host(destination_ip),destination_port,packets_forward,packets_reverse,bytes_forward,bytes_reverse,first_seen,last_seen,direction,host(initiator_ip),initiator_port,host(responder_ip),responder_port,initiator_inferred FROM flows WHERE ($1::timestamptz IS NULL OR (last_seen,id)<($1,$2)) ORDER BY last_seen DESC,id DESC LIMIT $3`, cursorTime, cursorID, limit+1)
 	if err != nil {
 		return contracts.Page[contracts.Flow]{}, fmt.Errorf("list flows: %w", err)
 	}
@@ -152,8 +153,15 @@ func (s *Store) ListFlows(ctx context.Context, options storage.ListOptions) (con
 	page := contracts.Page[contracts.Flow]{Items: []contracts.Flow{}}
 	for rows.Next() {
 		var flow contracts.Flow
-		if err := rows.Scan(&flow.ID, &flow.SensorID, &flow.Protocol, &flow.SourceIP, &flow.SourcePort, &flow.DestinationIP, &flow.DestinationPort, &flow.PacketsForward, &flow.PacketsReverse, &flow.BytesForward, &flow.BytesReverse, &flow.FirstSeen, &flow.LastSeen, &flow.Direction); err != nil {
+		if err := rows.Scan(&flow.ID, &flow.SensorID, &flow.Protocol, &flow.SourceIP, &flow.SourcePort, &flow.DestinationIP, &flow.DestinationPort, &flow.PacketsForward, &flow.PacketsReverse, &flow.BytesForward, &flow.BytesReverse, &flow.FirstSeen, &flow.LastSeen, &flow.Direction, &flow.InitiatorIP, &flow.InitiatorPort, &flow.ResponderIP, &flow.ResponderPort, &flow.InitiatorInferred); err != nil {
 			return page, fmt.Errorf("scan flow: %w", err)
+		}
+		if flow.InitiatorIP == flow.SourceIP && flow.InitiatorPort == flow.SourcePort {
+			flow.InitiatorPackets, flow.ResponderPackets = flow.PacketsForward, flow.PacketsReverse
+			flow.InitiatorBytes, flow.ResponderBytes = flow.BytesForward, flow.BytesReverse
+		} else {
+			flow.InitiatorPackets, flow.ResponderPackets = flow.PacketsReverse, flow.PacketsForward
+			flow.InitiatorBytes, flow.ResponderBytes = flow.BytesReverse, flow.BytesForward
 		}
 		page.Items = append(page.Items, flow)
 	}
@@ -162,7 +170,87 @@ func (s *Store) ListFlows(ctx context.Context, options storage.ListOptions) (con
 		page.NextCursor = encodeCursor(last.LastSeen, last.ID)
 		page.Items = page.Items[:limit]
 	}
+	if err := s.hydrateFlowEndpoints(ctx, page.Items); err != nil {
+		return page, err
+	}
 	return page, rows.Err()
+}
+
+type endpointIdentity struct {
+	assetID, name, deviceType, vendor string
+}
+
+func (s *Store) hydrateFlowEndpoints(ctx context.Context, flows []contracts.Flow) error {
+	if len(flows) == 0 {
+		return nil
+	}
+	addresses := make([]string, 0, len(flows)*2)
+	seen := make(map[string]bool, len(flows)*2)
+	for _, flow := range flows {
+		for _, address := range []string{flow.InitiatorIP, flow.ResponderIP} {
+			if !seen[address] {
+				seen[address] = true
+				addresses = append(addresses, address)
+			}
+		}
+	}
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT ON (host(i.address)) host(i.address),parent.id,parent.display_name,parent.device_type,COALESCE(parent.vendor,'')
+		FROM ip_address_observations i
+		JOIN assets child ON child.id=i.asset_id
+		JOIN assets parent ON parent.id=COALESCE(child.merged_into_asset_id,child.id)
+		WHERE host(i.address)=ANY($1::text[])
+		ORDER BY host(i.address),i.last_seen DESC`, addresses)
+	if err != nil {
+		return fmt.Errorf("list flow endpoint identities: %w", err)
+	}
+	identities := make(map[string]endpointIdentity, len(addresses))
+	for rows.Next() {
+		var address string
+		var identity endpointIdentity
+		if err := rows.Scan(&address, &identity.assetID, &identity.name, &identity.deviceType, &identity.vendor); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan flow endpoint identity: %w", err)
+		}
+		identities[address] = identity
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("iterate flow endpoint identities: %w", err)
+	}
+	rows.Close()
+	for index := range flows {
+		flows[index].Initiator = s.flowEndpoint(flows[index].InitiatorIP, flows[index].InitiatorPort, identities[flows[index].InitiatorIP])
+		flows[index].Responder = s.flowEndpoint(flows[index].ResponderIP, flows[index].ResponderPort, identities[flows[index].ResponderIP])
+	}
+	return nil
+}
+
+func (s *Store) flowEndpoint(address string, port uint16, identity endpointIdentity) contracts.FlowEndpoint {
+	endpoint := contracts.FlowEndpoint{IP: address, Port: port, AssetID: identity.assetID, Name: identity.name, DeviceType: identity.deviceType, Vendor: identity.vendor}
+	endpoint.Local = identity.assetID != ""
+	if endpoint.Name == "" {
+		endpoint.Name = address
+	}
+	if endpoint.DeviceType == "" {
+		endpoint.DeviceType = "external"
+	}
+	if parsed, err := netip.ParseAddr(address); err == nil {
+		endpoint.Local = endpoint.Local || parsed.IsPrivate() || parsed.IsLoopback() || parsed.IsLinkLocalUnicast() || parsed.IsMulticast() || parsed.IsUnspecified() || address == "255.255.255.255"
+	}
+	if !endpoint.Local {
+		endpoint.AssetID = ""
+		endpoint.Name = address
+		endpoint.DeviceType = "external"
+		endpoint.Vendor = ""
+	}
+	if s.geo != nil {
+		endpoint.Geo = s.geo.Resolve(address)
+	} else if endpoint.Local {
+		endpoint.Geo = contracts.GeoLocation{Scope: "local"}
+	} else {
+		endpoint.Geo = contracts.GeoLocation{Scope: "external", Approximate: true}
+	}
+	return endpoint
 }
 
 func (s *Store) ListAlerts(ctx context.Context, options storage.ListOptions) (contracts.Page[contracts.Alert], error) {
@@ -226,7 +314,7 @@ func (s *Store) UpdateAlert(ctx context.Context, alertID, status, actor, reason 
 
 func (s *Store) ListScans(ctx context.Context, options storage.ListOptions) (contracts.Page[contracts.ScanRun], error) {
 	limit := normalizedLimit(options.Limit)
-	rows, err := s.pool.Query(ctx, `SELECT id,sensor_id,initiator,profile,authorized_scope::text,status,started_at,finished_at,target_count,batch_count,discovered_assets,warnings,errors,effective_options FROM scan_runs ORDER BY started_at DESC,id DESC LIMIT $1`, limit)
+	rows, err := s.pool.Query(ctx, `SELECT id,sensor_id,initiator,profile,authorized_scope::text,actual_targets,exclusions,COALESCE(nmap_version,''),status,started_at,finished_at,target_count,batch_count,discovered_assets,warnings,errors,effective_options FROM scan_runs ORDER BY started_at DESC,id DESC LIMIT $1`, limit)
 	if err != nil {
 		return contracts.Page[contracts.ScanRun]{}, fmt.Errorf("list scans: %w", err)
 	}
@@ -234,10 +322,12 @@ func (s *Store) ListScans(ctx context.Context, options storage.ListOptions) (con
 	page := contracts.Page[contracts.ScanRun]{Items: []contracts.ScanRun{}}
 	for rows.Next() {
 		var scan contracts.ScanRun
-		var warnings, errorsJSON, optionsJSON []byte
-		if err := rows.Scan(&scan.ID, &scan.SensorID, &scan.Initiator, &scan.Profile, &scan.AuthorizedScope, &scan.Status, &scan.StartedAt, &scan.FinishedAt, &scan.TargetCount, &scan.BatchCount, &scan.Discovered, &warnings, &errorsJSON, &optionsJSON); err != nil {
+		var targets, exclusions, warnings, errorsJSON, optionsJSON []byte
+		if err := rows.Scan(&scan.ID, &scan.SensorID, &scan.Initiator, &scan.Profile, &scan.AuthorizedScope, &targets, &exclusions, &scan.ScannerVersion, &scan.Status, &scan.StartedAt, &scan.FinishedAt, &scan.TargetCount, &scan.BatchCount, &scan.Discovered, &warnings, &errorsJSON, &optionsJSON); err != nil {
 			return page, fmt.Errorf("scan scan run: %w", err)
 		}
+		_ = json.Unmarshal(targets, &scan.ActualTargets)
+		_ = json.Unmarshal(exclusions, &scan.Exclusions)
 		_ = json.Unmarshal(warnings, &scan.Warnings)
 		_ = json.Unmarshal(errorsJSON, &scan.Errors)
 		_ = json.Unmarshal(optionsJSON, &scan.EffectiveOptions)

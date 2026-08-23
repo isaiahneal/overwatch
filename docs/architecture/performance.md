@@ -46,7 +46,7 @@ retention in an isolated schema in about 0.23 seconds on the development host.
 That timing is not published as an ingestion benchmark because Docker cache,
 connection setup, DDL, and test scheduling dominate it.
 
-Phoenix reduces write frequency by aggregating packet metadata before transport,
+Overcast reduces write frequency by aggregating packet metadata before transport,
 but the control plane currently commits one transaction per aggregate event.
 Prepared pgx protocols and indexes keep the path simple; a measured batch/COPY
 writer and partition strategy are alpha.2 work before high-rate claims.
@@ -54,10 +54,9 @@ writer and partition strategy are alpha.2 work before high-rate claims.
 ## UI dataset behavior
 
 Inventory is cursor-paginated at the API and rendered with React Virtual. The
-topology collapses external destinations instead of rendering a node per public
-peer. Production JavaScript from the verified build was 304.25 kB (91.96 kB
-gzip) and CSS 37.55 kB (8.89 kB gzip). E2E covered the deterministic six-
-asset/seven-flow dataset on 1440x1000 and 390x844 viewports; 10k+ asset/edge
+Network Field renders distinct endpoints for the current bounded API window;
+very-large-graph sampling remains future work. E2E covers the deterministic
+six-asset/seven-flow dataset on desktop and mobile viewports; 10k+ asset/edge
 interaction has not been benchmarked.
 
 ## Next measurements

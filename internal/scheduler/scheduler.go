@@ -177,6 +177,9 @@ func (scheduler *Scheduler) run(item job) {
 	case len(item.scan.Errors) > 0 && item.scan.Discovered == 0:
 		item.scan.Status = "failed"
 		scheduler.metrics.ScanFailures.Add(1)
+	case len(item.scan.Errors) > 0:
+		item.scan.Status = "partial"
+		scheduler.metrics.ScanFailures.Add(1)
 	default:
 		item.scan.Status = "completed"
 	}

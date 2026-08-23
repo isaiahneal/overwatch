@@ -1,164 +1,342 @@
-import { useMemo } from 'react';
-import { Network, TableProperties } from 'lucide-react';
-import type { Asset, Flow } from '../lib/api';
+import { useMemo, useState } from 'react';
+import { ArrowRight, Info, MapPin, Network, TableProperties } from 'lucide-react';
+import type { Flow, FlowEndpoint } from '../lib/api';
 import { formatBytes } from '../lib/api';
+import { DeviceIcon } from './DeviceIcon';
 
 interface TopologyProps {
-  assets: Asset[];
   flows: Flow[];
   onSelectAsset: (id: string) => void;
 }
 
 interface Node {
   id: string;
-  label: string;
+  endpoint: FlowEndpoint;
   x: number;
   y: number;
-  external: boolean;
-  assetID?: string;
 }
 
-export function Topology({ assets, flows, onSelectAsset }: TopologyProps) {
-  const { nodes, edges } = useMemo(() => {
-    const positioned: Node[] = assets.slice(0, 8).map((asset, index) => {
-      const angle = (Math.PI * 2 * index) / Math.max(assets.slice(0, 8).length, 1) - Math.PI / 2;
-      const radiusX = index === 0 ? 0 : 210;
-      const radiusY = index === 0 ? 0 : 112;
-      return {
-        id: asset.ips[0] ?? asset.id,
-        label: asset.display_name,
-        x: 340 + Math.cos(angle) * radiusX,
-        y: 177 + Math.sin(angle) * radiusY,
-        external: false,
-        assetID: asset.id,
-      };
-    });
-    const byIP = new Map<string, Node>();
-    for (const node of positioned) byIP.set(node.id, node);
-    const external: Node = { id: 'external', label: 'External', x: 625, y: 52, external: true };
-    const edgeMap = new Map<string, { source: Node; destination: Node; bytes: number }>();
-    for (const flow of flows.slice(0, 30)) {
-      const source = byIP.get(flow.source_ip) ?? external;
-      const destination = byIP.get(flow.destination_ip) ?? external;
-      if (source.id === destination.id) continue;
-      const key = [source.id, destination.id].sort().join('|');
-      const existing = edgeMap.get(key);
-      const bytes = flow.bytes_forward + flow.bytes_reverse;
-      if (existing) existing.bytes += bytes;
-      else edgeMap.set(key, { source, destination, bytes });
-    }
-    if ([...edgeMap.values()].some((edge) => edge.source.external || edge.destination.external)) {
-      positioned.push(external);
-    }
-    return { nodes: positioned, edges: [...edgeMap.values()] };
-  }, [assets, flows]);
+type TrafficFilter = string;
 
-  if (assets.length === 0) {
+export function Topology({ flows, onSelectAsset }: TopologyProps) {
+  const [filter, setFilter] = useState<TrafficFilter>('all');
+  const protocols = useMemo(() => [...new Set(flows.map((flow) => flow.protocol))].sort(), [flows]);
+  const filtered = useMemo(
+    () =>
+      flows.filter((flow) => {
+        if (filter === 'external') return !flow.initiator.local || !flow.responder.local;
+        if (filter === 'local') return flow.initiator.local && flow.responder.local;
+        if (!['all', 'external', 'local'].includes(filter)) return flow.protocol === filter;
+        return true;
+      }),
+    [filter, flows],
+  );
+  const [selectedID, setSelectedID] = useState<string>();
+  const selected = filtered.find((flow) => flow.id === selectedID) ?? filtered[0];
+  const { nodes, edges, height } = useMemo(() => buildField(filtered), [filtered]);
+  const externalBytes = filtered.reduce(
+    (sum, flow) =>
+      sum +
+      (!flow.initiator.local || !flow.responder.local
+        ? flow.initiator_bytes + flow.responder_bytes
+        : 0),
+    0,
+  );
+
+  if (flows.length === 0) {
     return (
-      <div className="empty-visual">
+      <div className="empty-visual traffic-empty">
         <Network aria-hidden="true" />
-        <strong>No topology yet</strong>
-        <span>Load demo data or connect a sensor to build the evidence graph.</span>
+        <strong>No observed conversations yet</strong>
+        <span>Start a sensor or run discovery to build this field from real metadata.</span>
       </div>
     );
   }
 
   return (
-    <>
-      <div className="topology-wrap" aria-label="Network topology graph">
-        <svg viewBox="0 0 680 355" role="group" aria-labelledby="topology-title topology-desc">
-          <title id="topology-title">Observed network relationships</title>
+    <div className="traffic-field">
+      <div className="traffic-toolbar">
+        <div className="traffic-filters" aria-label="Filter network field">
+          {(['all', 'external', 'local', ...protocols] as const).map((value) => (
+            <button
+              type="button"
+              className={filter === value ? 'active' : ''}
+              key={value}
+              onClick={() => setFilter(value)}
+            >
+              {value === 'all' ? 'All conversations' : value}
+            </button>
+          ))}
+        </div>
+        <div className="traffic-stats" aria-label="Field totals">
+          <span>
+            <b>{filtered.length}</b> conversations
+          </span>
+          <span>
+            <b>{formatBytes(externalBytes)}</b> external
+          </span>
+        </div>
+      </div>
+
+      <div
+        className="topology-wrap"
+        style={{ height: `${String(height)}px` }}
+        aria-label="Observed endpoint traffic graph"
+      >
+        <div className="field-column-label local">Local network</div>
+        <div className="field-column-label external">Internet endpoints</div>
+        <svg
+          viewBox={`0 0 1000 ${String(height)}`}
+          preserveAspectRatio="none"
+          role="group"
+          aria-labelledby="topology-title topology-desc"
+        >
+          <title id="topology-title">Observed endpoint-to-endpoint traffic</title>
           <desc id="topology-desc">
-            Local assets and aggregated external traffic derived from persisted flow evidence.
+            Every line represents a persisted flow. Line width reflects observed bytes and the
+            moving dash follows that exact line toward the responder.
           </desc>
           <defs>
             <linearGradient id="edge-gradient" x1="0" x2="1">
-              <stop offset="0" stopColor="#6ae6c5" stopOpacity="0.15" />
-              <stop offset="1" stopColor="#80aaff" stopOpacity="0.55" />
+              <stop offset="0" stopColor="#76e4c3" stopOpacity="0.35" />
+              <stop offset="1" stopColor="#89aaff" stopOpacity="0.88" />
             </linearGradient>
-            <filter id="node-glow" x="-100%" y="-100%" width="300%" height="300%">
-              <feGaussianBlur stdDeviation="5" result="blur" />
-              <feMerge>
-                <feMergeNode in="blur" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
-          </defs>
-          {edges.map((edge) => (
-            <g key={`${edge.source.id}-${edge.destination.id}`}>
-              <line
-                x1={edge.source.x}
-                y1={edge.source.y}
-                x2={edge.destination.x}
-                y2={edge.destination.y}
-                stroke="url(#edge-gradient)"
-                strokeWidth={Math.min(5, 1 + Math.log10(Math.max(10, edge.bytes)) / 2)}
-                strokeLinecap="round"
-              />
-              <circle r="2.5" fill="#89f4d8">
-                <animateMotion
-                  dur={`${String(4 + (edge.bytes % 4))}s`}
-                  repeatCount="indefinite"
-                  path={`M ${String(edge.source.x)} ${String(edge.source.y)} L ${String(edge.destination.x)} ${String(edge.destination.y)}`}
-                />
-              </circle>
-            </g>
-          ))}
-          {nodes.map((node, index) => (
-            <g
-              key={node.id}
-              className={node.external ? 'topology-node external' : 'topology-node'}
-              transform={`translate(${String(node.x)} ${String(node.y)})`}
-              role={node.assetID ? 'button' : undefined}
-              tabIndex={node.assetID ? 0 : undefined}
-              onClick={() => node.assetID && onSelectAsset(node.assetID)}
-              onKeyDown={(event) => {
-                if (node.assetID && (event.key === 'Enter' || event.key === ' ')) {
-                  onSelectAsset(node.assetID);
-                }
-              }}
+            <marker
+              id="flow-arrow"
+              markerWidth="8"
+              markerHeight="8"
+              refX="7"
+              refY="4"
+              orient="auto"
+              markerUnits="strokeWidth"
             >
-              <circle className="node-halo" r={node.external ? 24 : index === 0 ? 27 : 21} />
-              <circle
-                className="node-core"
-                r={node.external ? 12 : index === 0 ? 14 : 10}
-                filter={index === 0 ? 'url(#node-glow)' : undefined}
-              />
-              <text y={node.external ? 38 : 33} textAnchor="middle">
-                {node.label.length > 22 ? `${node.label.slice(0, 19)}…` : node.label}
-              </text>
-            </g>
-          ))}
+              <path d="M0,0 L8,4 L0,8 z" fill="#89aaff" />
+            </marker>
+          </defs>
+          {edges.map(({ flow, source, destination }) => {
+            const curve = pathFor(source, destination);
+            const active = selected?.id === flow.id;
+            const width = Math.min(
+              6,
+              1.5 + Math.log10(Math.max(10, flow.initiator_bytes + flow.responder_bytes)) / 2.2,
+            );
+            return (
+              <g key={flow.id} className={active ? 'traffic-edge active' : 'traffic-edge'}>
+                <path className="edge-hit" d={curve} onClick={() => setSelectedID(flow.id)} />
+                <path
+                  className="edge-base"
+                  d={curve}
+                  strokeWidth={width}
+                  markerEnd="url(#flow-arrow)"
+                />
+                <path className="edge-motion" d={curve} strokeWidth={Math.max(1, width - 0.5)} />
+              </g>
+            );
+          })}
         </svg>
-        <div className="topology-legend">
-          <span>
-            <i className="legend-dot local" /> Local asset
-          </span>
-          <span>
-            <i className="legend-dot external" /> Collapsed external
-          </span>
-          <span>Edge weight = observed bytes</span>
-        </div>
+        {nodes.map((node) => (
+          <button
+            type="button"
+            className={`field-node ${node.endpoint.local ? 'local' : 'external'}`}
+            style={{ left: `${String(node.x / 10)}%`, top: `${String((node.y / height) * 100)}%` }}
+            key={node.id}
+            onClick={() => node.endpoint.asset_id && onSelectAsset(node.endpoint.asset_id)}
+            disabled={!node.endpoint.asset_id}
+            aria-label={
+              node.endpoint.asset_id ? `Inspect ${node.endpoint.name}` : node.endpoint.name
+            }
+          >
+            <span className="field-node-icon">
+              <DeviceIcon type={node.endpoint.device_type} aria-hidden="true" />
+            </span>
+            <strong>{shortLabel(node.endpoint.name)}</strong>
+            <small>{node.endpoint.local ? node.endpoint.ip : geoLabel(node.endpoint)}</small>
+          </button>
+        ))}
       </div>
+
+      {selected && <TraceInspector flow={selected} />}
+
       <details className="table-alternative">
         <summary>
-          <TableProperties aria-hidden="true" /> Accessible relationship table
+          <TableProperties aria-hidden="true" /> Relationship table
         </summary>
-        <div className="data-table compact">
+        <div className="data-table traffic-table">
           <div className="table-head">
-            <span>Source</span>
-            <span>Destination</span>
-            <span>Observed</span>
+            <span>Initiator</span>
+            <span>Responder</span>
+            <span>Volume</span>
           </div>
-          {edges.map((edge) => (
-            <div className="table-row" key={`table-${edge.source.id}-${edge.destination.id}`}>
-              <span>{edge.source.label}</span>
-              <span>{edge.destination.label}</span>
-              <span>{formatBytes(edge.bytes)}</span>
-            </div>
+          {filtered.map((flow) => (
+            <button
+              type="button"
+              className="table-row"
+              key={`table-${flow.id}`}
+              onClick={() => setSelectedID(flow.id)}
+            >
+              <span>
+                {flow.initiator.name} · {formatEndpoint(flow.initiator)}
+              </span>
+              <span>
+                {flow.responder.name} · {formatEndpoint(flow.responder)}
+              </span>
+              <span>{formatBytes(flow.initiator_bytes + flow.responder_bytes)}</span>
+            </button>
           ))}
         </div>
       </details>
-    </>
+    </div>
   );
+}
+
+function TraceInspector({ flow }: { flow: Flow }) {
+  const duration = Math.max(
+    0,
+    (new Date(flow.last_seen).getTime() - new Date(flow.first_seen).getTime()) / 1000,
+  );
+  return (
+    <article className="trace-inspector" aria-label="Selected traffic trace">
+      <div className="trace-heading">
+        <span>Endpoint trace</span>
+        <b>{flow.protocol.toUpperCase()}</b>
+        {flow.initiator_inferred && <em>initiator inferred from the first observed packet</em>}
+      </div>
+      <div className="trace-route">
+        <TraceEndpoint
+          label="Initiator"
+          endpoint={flow.initiator}
+          bytes={flow.initiator_bytes}
+          packets={flow.initiator_packets}
+        />
+        <div className="trace-arrow">
+          <span>{formatBytes(flow.initiator_bytes)}</span>
+          <ArrowRight aria-hidden="true" />
+          <small>{duration < 1 ? '<1s' : `${duration.toFixed(0)}s`} observed</small>
+        </div>
+        <TraceEndpoint
+          label="Responder"
+          endpoint={flow.responder}
+          bytes={flow.responder_bytes}
+          packets={flow.responder_packets}
+        />
+      </div>
+      <footer>
+        <Info aria-hidden="true" /> This is endpoint metadata from {flow.sensor_id}; routers, NAT,
+        and intermediate internet hops are not visible. GeoIP is approximate and may show a
+        registration location for anycast or CDN addresses.
+        {(flow.initiator.geo.source || flow.responder.geo.source) && (
+          <a href="https://db-ip.com" target="_blank" rel="noreferrer">
+            Geolocation by DB-IP Lite
+          </a>
+        )}
+      </footer>
+    </article>
+  );
+}
+
+function TraceEndpoint({
+  label,
+  endpoint,
+  bytes,
+  packets,
+}: {
+  label: string;
+  endpoint: FlowEndpoint;
+  bytes: number;
+  packets: number;
+}) {
+  return (
+    <div className="trace-endpoint">
+      <span className="trace-device">
+        <DeviceIcon type={endpoint.device_type} aria-hidden="true" />
+      </span>
+      <div>
+        <small>{label}</small>
+        <strong>{endpoint.name}</strong>
+        <code>{formatEndpoint(endpoint)}</code>
+        <span>
+          {formatPackets(packets)} · {formatBytes(bytes)}
+        </span>
+        {!endpoint.local && (
+          <em>
+            <MapPin aria-hidden="true" />
+            {geoLabel(endpoint)}
+            {endpoint.geo.approximate ? ' · approximate' : ''}
+          </em>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function buildField(flows: Flow[]) {
+  const endpoints = new Map<string, FlowEndpoint>();
+  for (const flow of flows) {
+    endpoints.set(flow.initiator.ip, flow.initiator);
+    endpoints.set(flow.responder.ip, flow.responder);
+  }
+  const locals = [...endpoints.entries()].filter(([, endpoint]) => endpoint.local);
+  const external = [...endpoints.entries()].filter(([, endpoint]) => !endpoint.local);
+  const height = Math.max(
+    460,
+    180 + Math.max(0, Math.ceil(locals.length / 2) - 1) * 110,
+    180 + Math.max(0, external.length - 1) * 100,
+  );
+  const nodes: Node[] = [...positionLocals(locals), ...positionColumn(external, 830, 100)];
+  const nodeByID = new Map(nodes.map((node) => [node.id, node]));
+  const edges = flows.flatMap((flow) => {
+    const source = nodeByID.get(flow.initiator.ip);
+    const destination = nodeByID.get(flow.responder.ip);
+    return source && destination && source.id !== destination.id
+      ? [{ flow, source, destination }]
+      : [];
+  });
+  return { nodes, edges, height };
+}
+
+function positionLocals(entries: [string, FlowEndpoint][]): Node[] {
+  return entries.map(([id, endpoint], index) => ({
+    id,
+    endpoint,
+    x: index % 2 === 0 ? 115 : 290,
+    y: 90 + Math.floor(index / 2) * 110,
+  }));
+}
+
+function positionColumn(entries: [string, FlowEndpoint][], x: number, spacing: number): Node[] {
+  return entries.map(([id, endpoint], index) => ({
+    id,
+    endpoint,
+    x,
+    y: 90 + index * spacing,
+  }));
+}
+
+function pathFor(source: Node, destination: Node): string {
+  const bend = (source.x + destination.x) / 2;
+  return `M ${String(source.x)} ${String(source.y)} C ${String(bend)} ${String(source.y)}, ${String(bend)} ${String(destination.y)}, ${String(destination.x)} ${String(destination.y)}`;
+}
+
+function geoLabel(endpoint: FlowEndpoint): string {
+  const parts = [
+    endpoint.geo.city,
+    endpoint.geo.region,
+    endpoint.geo.country_code ?? endpoint.geo.country,
+  ].filter(Boolean);
+  if (parts.length > 0) return parts.join(', ');
+  return endpoint.geo.database_available ? 'Location unavailable' : 'GeoIP database unavailable';
+}
+
+function shortLabel(label: string): string {
+  return label.length > 23 ? `${label.slice(0, 20)}…` : label;
+}
+
+function formatEndpoint(endpoint: FlowEndpoint): string {
+  if (endpoint.port === 0) return endpoint.ip;
+  const address = endpoint.ip.includes(':') ? `[${endpoint.ip}]` : endpoint.ip;
+  return `${address}:${String(endpoint.port)}`;
+}
+
+function formatPackets(count: number): string {
+  return `${count.toLocaleString()} ${count === 1 ? 'packet' : 'packets'}`;
 }

@@ -1,6 +1,6 @@
 # Installation
 
-Phoenix is source-distributed alpha software. Prefer the fixture/demo path first;
+Overcast is source-distributed alpha software. Prefer the fixture/demo path first;
 enable live capture only after `doctor` identifies the intended interface and
 you understand the required privilege boundary.
 
@@ -12,6 +12,24 @@ you understand the required privilege boundary.
 - Nmap 7.9x for active service enrichment. Demo/passive paths do not require it.
 - `protoc` 36.x only when checking the protobuf contract.
 - libpcap headers only for a live sensor build.
+
+## Optional local geography database
+
+Overcast reads a local MaxMind-compatible city MMDB at
+`data/geoip/dbip-city-lite.mmdb` by default. Download the current DB-IP City
+Lite MMDB from the official DB-IP download page, verify the checksum published
+there, decompress it into that path, and retain the required DB-IP attribution.
+Alternatively, configure another compatible database and its source label:
+
+```yaml
+enrichment:
+  geoip:
+    database_path: "/absolute/path/to/city.mmdb"
+    source: "Your licensed data source"
+```
+
+The server starts safely when the optional file is absent; external endpoints
+then show `GeoIP database unavailable` instead of guessing.
 
 Bootstrap and verify:
 

@@ -1,4 +1,4 @@
-# Phoenix rebuild baseline
+# Overcast rebuild baseline
 
 Recorded on 2026-08-23 in `${HOME}/overcast`, before implementation.
 
@@ -6,7 +6,7 @@ Recorded on 2026-08-23 in `${HOME}/overcast`, before implementation.
 
 The supplied workspace was empty: `find . -maxdepth 3` returned only `.`. It was not a Git repository. Consequently there was no current branch, remote, history, tracked or untracked file, manifest, README, architecture document, database model, migration, capture implementation, scanner, event contract, Redis/Postgres integration, Python analytics package, CLI source, test suite, container definition, environment configuration, lint setup, CI workflow, TODO, generated file, or working-tree change to preserve.
 
-`git status --short --branch`, `git branch --show-current`, `git remote -v`, and `git ls-files` all failed with `fatal: not a git repository`. Phoenix was initialized afterward as a new local `main` repository with no remote. No history was rewritten and no remote will be pushed.
+`git status --short --branch`, `git branch --show-current`, `git remote -v`, and `git ls-files` all failed with `fatal: not a git repository`. Overcast was initialized afterward as a new local `main` repository with no remote. No history was rewritten and no remote will be pushed.
 
 ## Recoverable legacy evidence
 
@@ -56,11 +56,11 @@ The first probe used `go --version`, which correctly failed because the Go comma
 ## Baseline liabilities and decisions
 
 - There is no trustworthy legacy code to preserve or delete.
-- The global editable installation is stale and must not be used by Phoenix.
-- No old database was located or touched. Phoenix will never auto-destroy or auto-import an unknown database.
+- The global editable installation is stale and must not be used by Overcast.
+- No old database was located or touched. Overcast will never auto-destroy or auto-import an unknown database.
 - With no baseline application, all security controls, schemas, bounded queues, capture diagnostics, tests, and operator surfaces must be established explicitly.
 - The strongest recoverable concepts are the product name, the old hybrid-capture intent, and evidence that Redis/Python/SQLAlchemy/Typer once existed. None justifies restoring those production dependencies.
-- Phoenix therefore starts as a Go-first modular monolith with PostgreSQL, a separate least-privilege sensor process, versioned contracts, a strict React/TypeScript console, and no mandatory broker or Python runtime.
+- Overcast therefore starts as a Go-first modular monolith with PostgreSQL, a separate least-privilege sensor process, versioned contracts, a strict React/TypeScript console, and no mandatory broker or Python runtime.
 
 ## Validation boundary
 

@@ -13,18 +13,18 @@
 7. Start the control plane, verify `/readyz`, then start one sensor and watch
    spool depth/duplicate counters before the rest.
 
-Migrations are checksum-protected and forward-only in Phoenix. The foundational
+Migrations are checksum-protected and forward-only in Overcast. The foundational
 `000001` migration is documented as irreversible because dropping the new model
 would destroy data. Restore the backup to roll back; do not edit an applied SQL
 file or remove a migration ledger row.
 
 ## Legacy data
 
-The repository presented to Phoenix contained no recoverable application source
+The repository presented to Overcast contained no recoverable application source
 or database, so no speculative importer was created. See the
 [legacy ledger](../rebuild/legacy-migration.md). If a historic database appears,
 keep it read-only, obtain a logical backup, identify its exact schema/version,
-and build a dry-run/idempotent importer against a copy. Never point Phoenix
+and build a dry-run/idempotent importer against a copy. Never point Overcast
 migrations at an unknown legacy database.
 
 ## Configuration

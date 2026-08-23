@@ -16,6 +16,8 @@ enforced product boundary rather than a settings slogan.
   default. All windows are typed and bounded.
 - External addresses remain exact because flow investigation needs them;
   truncation/anonymization is deferred.
+- Optional public-IP geography is resolved against a local MMDB. Addresses are
+  not transmitted to DB-IP, MaxMind, or another hosted lookup API.
 
 The Settings page shows the effective redacted configuration. `overcast --json
 config validate` shows the complete effective
@@ -28,6 +30,11 @@ addresses, ports, transport, VLAN, counters, flags, direction, hostname, bounded
 DNS/discovery metadata, source attribution, evidence, and confidence. Derived
 tables store asset identity links, flows, services, scan history, detections,
 alert transitions, and audits.
+
+City/region/country labels and coordinates are derived data and are explicitly
+marked approximate. VPNs, carrier networks, proxies, CDNs, and anycast can make
+the registered network location differ substantially from the traffic path or
+device location.
 
 Raw malformed JSON may be retained in quarantine up to the 1 MiB ingestion
 limit. Quarantine follows the observation retention window. Malformed non-JSON
@@ -64,7 +71,7 @@ erasure without a backup.
 
 ## AI
 
-AI is disabled at validation time in Phoenix alpha.1. No metadata is transmitted
+AI is disabled at validation time in Overcast alpha.1. No metadata is transmitted
 to an AI provider. Any future provider layer must show a data preview, support
 redaction/model/cost/time limits, record an audit event, cite internal evidence
 IDs, and retain a deterministic local fallback. It may not perform remediation

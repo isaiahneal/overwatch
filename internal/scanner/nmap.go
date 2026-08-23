@@ -201,9 +201,9 @@ func (runner Runner) runBatch(parent context.Context, number int, targets []neti
 }
 
 func arguments(profile Profile, targets []string) []string {
-	args := []string{"-n", "-oX", "-", "--host-timeout", profile.HostTimeout.String(), "--max-retries", "2"}
+	args := []string{"-n", "-oX", "-", "--host-timeout", nmapDuration(profile.HostTimeout), "--max-retries", "2"}
 	if profile.Name == "fast" && !profile.ServiceDetection {
-		args = append(args, "-sn")
+		args = append(args, "-sn", "-T4")
 	}
 	if profile.ServiceDetection {
 		args = append(args, "-sV", "--version-light")
@@ -214,6 +214,13 @@ func arguments(profile Profile, targets []string) []string {
 	return append(args, targets...)
 }
 
+// Nmap accepts a single integer plus a time suffix. Go's Duration.String can
+// emit compound values such as "2m30s", which Nmap rejects as a bogus option.
+func nmapDuration(duration time.Duration) string {
+	seconds := max(int64(1), (duration.Milliseconds()+999)/1000)
+	return strconv.FormatInt(seconds, 10) + "s"
+}
+
 func ParseXML(reader io.Reader) (ParsedRun, error) {
 	limited, err := io.ReadAll(io.LimitReader(reader, maxXMLOutput+1))
 	if err != nil {
@@ -222,6 +229,9 @@ func ParseXML(reader io.Reader) (ParsedRun, error) {
 	if len(limited) > maxXMLOutput {
 		return ParsedRun{}, errors.New("nmap XML exceeds 16 MiB limit")
 	}
+	// Nmap always emits this inert declaration. Strip only that exact form;
+	// every other DOCTYPE and all entity declarations remain forbidden.
+	limited = bytes.Replace(limited, []byte("<!DOCTYPE nmaprun>"), nil, 1)
 	upper := bytes.ToUpper(limited)
 	if bytes.Contains(upper, []byte("<!DOCTYPE")) || bytes.Contains(upper, []byte("<!ENTITY")) {
 		return ParsedRun{}, errors.New("nmap XML contains a forbidden declaration")

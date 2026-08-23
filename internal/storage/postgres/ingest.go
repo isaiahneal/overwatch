@@ -60,6 +60,19 @@ func (s *Store) Ingest(ctx context.Context, event contracts.Event) (storage.Inge
 		}
 		return storage.IngestResult{}, nil
 	}
+	if !sourceRepresentsAsset(event) {
+		result := storage.IngestResult{}
+		if event.Source.IP != "" && event.Destination.IP != "" && event.Transport != "" {
+			result.FlowID, err = upsertFlow(ctx, tx, event)
+			if err != nil {
+				return storage.IngestResult{}, err
+			}
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return storage.IngestResult{}, fmt.Errorf("commit external observation: %w", err)
+		}
+		return result, nil
+	}
 
 	assetID, created, conflictAssetID, err := resolveAsset(ctx, tx, event)
 	if err != nil {
@@ -108,6 +121,7 @@ func (s *Store) Ingest(ctx context.Context, event contracts.Event) (storage.Inge
 
 func resolveAsset(ctx context.Context, tx pgx.Tx, event contracts.Event) (assetID string, created bool, conflictAssetID string, err error) {
 	normalizedMAC := strings.ToLower(event.Source.MAC)
+	deviceType, vendor := classifyDevice(event)
 	if normalizedMAC != "" {
 		err = tx.QueryRow(ctx, `SELECT asset_id FROM mac_addresses WHERE sensor_id=$1 AND address=$2`, event.SensorID, normalizedMAC).Scan(&assetID)
 		if err != nil && err != pgx.ErrNoRows {
@@ -132,11 +146,11 @@ func resolveAsset(ctx context.Context, tx pgx.Tx, event contracts.Event) (assetI
 			confidence = 0.95
 			reason = "Stable link-layer address observed directly by the sensor."
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO assets(id,display_name,identity_confidence,confidence_reason,first_seen,last_seen) VALUES($1,$2,$3,$4,$5,$5)`, assetID, displayName, confidence, reason, event.ObservedAt); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO assets(id,display_name,device_type,vendor,identity_confidence,confidence_reason,first_seen,last_seen) VALUES($1,$2,$3,$4,$5,$6,$7,$7)`, assetID, displayName, deviceType, nullString(vendor), confidence, reason, event.ObservedAt); err != nil {
 			return "", false, "", fmt.Errorf("create asset: %w", err)
 		}
 	}
-	if _, err := tx.Exec(ctx, `UPDATE assets SET last_seen=GREATEST(last_seen,$2),version=version+1 WHERE id=$1`, assetID, event.ObservedAt); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE assets SET last_seen=GREATEST(last_seen,$2),device_type=CASE WHEN device_type='unknown' AND $3<>'unknown' THEN $3 ELSE device_type END,vendor=COALESCE(vendor,NULLIF($4,'')),version=version+1 WHERE id=$1`, assetID, event.ObservedAt, deviceType, vendor); err != nil {
 		return "", false, "", fmt.Errorf("touch asset: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO asset_interfaces(id,asset_id,sensor_id,interface_name,first_seen,last_seen) VALUES($1,$2,$3,$4,$5,$5) ON CONFLICT(asset_id,sensor_id,interface_name) DO UPDATE SET last_seen=GREATEST(asset_interfaces.last_seen,EXCLUDED.last_seen)`, ids.New(), assetID, event.SensorID, event.Interface, event.ObservedAt); err != nil {
@@ -169,6 +183,17 @@ func resolveAsset(ctx context.Context, tx pgx.Tx, event contracts.Event) (assetI
 		}
 	}
 	return assetID, created, conflictAssetID, nil
+}
+
+func sourceRepresentsAsset(event contracts.Event) bool {
+	if event.Source.IP == "" {
+		return event.Source.MAC != "" || event.Source.Hostname != ""
+	}
+	address := net.ParseIP(event.Source.IP)
+	if address == nil {
+		return false
+	}
+	return address.IsPrivate() || address.IsLoopback() || address.IsLinkLocalUnicast() || event.Direction == "outbound" || event.Direction == "east-west"
 }
 
 func (s *Store) Quarantine(ctx context.Context, sensorID, eventID, reason string, raw []byte) error {
@@ -204,16 +229,27 @@ func upsertFlow(ctx context.Context, tx pgx.Tx, event contracts.Event) (string, 
 	}
 	flowKey := fmt.Sprintf("%s|%d|%s|%s:%d|%s:%d|%d", event.SensorID, addressFamily, strings.ToLower(event.Transport), a.ip, a.port, b.ip, b.port, event.VLAN)
 	flowID := ids.New()
+	initiatorIP, initiatorPort := event.Source.IP, event.Source.Port
+	initiatorInferred := false
+	if value := metadataString(event.Metadata, "flow_initiator_ip"); value != "" {
+		initiatorIP = value
+		initiatorPort = metadataUint16(event.Metadata, "flow_initiator_port", event.Source.Port)
+		initiatorInferred = metadataBool(event.Metadata, "flow_initiator_inferred")
+	}
+	responderIP, responderPort := event.Destination.IP, event.Destination.Port
+	if initiatorIP != event.Source.IP || initiatorPort != event.Source.Port {
+		responderIP, responderPort = event.Source.IP, event.Source.Port
+	}
 	packetsForward, packetsReverse, bytesForward, bytesReverse := uint64(0), uint64(0), uint64(0), uint64(0)
 	if forward {
 		packetsForward, bytesForward = event.Packets, event.Bytes
 	} else {
 		packetsReverse, bytesReverse = event.Packets, event.Bytes
 	}
-	err := tx.QueryRow(ctx, `INSERT INTO flows(id,flow_key,sensor_id,address_family,protocol,source_ip,source_port,destination_ip,destination_port,vlan,direction,packets_forward,packets_reverse,bytes_forward,bytes_reverse,first_seen,last_seen,tcp_flags)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$16,$17)
-		ON CONFLICT(flow_key) DO UPDATE SET packets_forward=flows.packets_forward+EXCLUDED.packets_forward,packets_reverse=flows.packets_reverse+EXCLUDED.packets_reverse,bytes_forward=flows.bytes_forward+EXCLUDED.bytes_forward,bytes_reverse=flows.bytes_reverse+EXCLUDED.bytes_reverse,last_seen=GREATEST(flows.last_seen,EXCLUDED.last_seen),tcp_flags=flows.tcp_flags|EXCLUDED.tcp_flags
-		RETURNING id`, flowID, flowKey, event.SensorID, addressFamily, strings.ToLower(event.Transport), a.ip, a.port, b.ip, b.port, event.VLAN, valueOr(event.Direction, "unknown"), packetsForward, packetsReverse, bytesForward, bytesReverse, event.ObservedAt, event.TCPFlags).Scan(&flowID)
+	err := tx.QueryRow(ctx, `INSERT INTO flows(id,flow_key,sensor_id,address_family,protocol,source_ip,source_port,destination_ip,destination_port,vlan,direction,packets_forward,packets_reverse,bytes_forward,bytes_reverse,first_seen,last_seen,tcp_flags,initiator_ip,initiator_port,responder_ip,responder_port,initiator_inferred)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$16,$17,$18,$19,$20,$21,$22)
+		ON CONFLICT(flow_key) DO UPDATE SET packets_forward=flows.packets_forward+EXCLUDED.packets_forward,packets_reverse=flows.packets_reverse+EXCLUDED.packets_reverse,bytes_forward=flows.bytes_forward+EXCLUDED.bytes_forward,bytes_reverse=flows.bytes_reverse+EXCLUDED.bytes_reverse,last_seen=GREATEST(flows.last_seen,EXCLUDED.last_seen),tcp_flags=flows.tcp_flags|EXCLUDED.tcp_flags,initiator_ip=CASE WHEN flows.initiator_inferred AND NOT EXCLUDED.initiator_inferred THEN EXCLUDED.initiator_ip ELSE flows.initiator_ip END,initiator_port=CASE WHEN flows.initiator_inferred AND NOT EXCLUDED.initiator_inferred THEN EXCLUDED.initiator_port ELSE flows.initiator_port END,responder_ip=CASE WHEN flows.initiator_inferred AND NOT EXCLUDED.initiator_inferred THEN EXCLUDED.responder_ip ELSE flows.responder_ip END,responder_port=CASE WHEN flows.initiator_inferred AND NOT EXCLUDED.initiator_inferred THEN EXCLUDED.responder_port ELSE flows.responder_port END,initiator_inferred=flows.initiator_inferred AND EXCLUDED.initiator_inferred
+		RETURNING id`, flowID, flowKey, event.SensorID, addressFamily, strings.ToLower(event.Transport), a.ip, a.port, b.ip, b.port, event.VLAN, valueOr(event.Direction, "unknown"), packetsForward, packetsReverse, bytesForward, bytesReverse, event.ObservedAt, event.TCPFlags, initiatorIP, initiatorPort, responderIP, responderPort, initiatorInferred).Scan(&flowID)
 	if err != nil {
 		return "", fmt.Errorf("upsert flow: %w", err)
 	}
@@ -293,6 +329,61 @@ func confidenceForMAC(mac string) float64 {
 		return 0.95
 	}
 	return 0.55
+}
+
+func classifyDevice(event contracts.Event) (string, string) {
+	deviceType := strings.ToLower(strings.TrimSpace(metadataString(event.Metadata, "device_type")))
+	vendor := strings.TrimSpace(metadataString(event.Metadata, "vendor"))
+	allowed := map[string]bool{"gateway": true, "laptop": true, "phone": true, "light": true, "server": true, "iot": true, "unknown": true}
+	if !allowed[deviceType] {
+		deviceType = ""
+	}
+	if deviceType == "" {
+		hostname := strings.ToLower(event.Source.Hostname)
+		switch {
+		case strings.Contains(hostname, "gateway"), strings.Contains(hostname, "router"):
+			deviceType = "gateway"
+		case strings.Contains(hostname, "iphone"), strings.Contains(hostname, "android"), strings.Contains(hostname, "phone"):
+			deviceType = "phone"
+		case strings.Contains(hostname, "light"), strings.Contains(hostname, "bulb"):
+			deviceType = "light"
+		case strings.Contains(hostname, "server"), strings.Contains(hostname, "nas"):
+			deviceType = "server"
+		case strings.Contains(hostname, "laptop"), strings.Contains(hostname, "macbook"), strings.Contains(hostname, "mbp"):
+			deviceType = "laptop"
+		default:
+			deviceType = "unknown"
+		}
+	}
+	return deviceType, vendor
+}
+
+func metadataString(metadata map[string]any, key string) string {
+	if value, ok := metadata[key].(string); ok {
+		return value
+	}
+	return ""
+}
+
+func metadataUint16(metadata map[string]any, key string, fallback uint16) uint16 {
+	switch value := metadata[key].(type) {
+	case uint16:
+		return value
+	case int:
+		if value >= 0 && value <= 65535 {
+			return uint16(value)
+		}
+	case float64:
+		if value >= 0 && value <= 65535 {
+			return uint16(value)
+		}
+	}
+	return fallback
+}
+
+func metadataBool(metadata map[string]any, key string) bool {
+	value, _ := metadata[key].(bool)
+	return value
 }
 
 func canonicalStrings(values []string) []string {

@@ -26,8 +26,8 @@ authorized_scopes:
   - "172.16.0.0/12"
 scan_profiles:
   fast:
-    timeout: 2m
-    batch_size: 128
+    timeout: 3m
+    batch_size: 256
     max_parallel_batches: 1
     service_detection: false
   routine:
@@ -68,3 +68,8 @@ adapters:
     enabled: true
   suricata:
     enabled: true
+enrichment:
+  geoip:
+    # Optional local MaxMind-compatible city database. No IPs leave this host.
+    database_path: "data/geoip/dbip-city-lite.mmdb"
+    source: "DB-IP Lite"

@@ -96,20 +96,62 @@ type IdentityAction struct {
 }
 
 type Flow struct {
-	ID              string    `json:"id"`
-	SensorID        string    `json:"sensor_id"`
-	Protocol        string    `json:"protocol"`
-	SourceIP        string    `json:"source_ip"`
-	SourcePort      uint16    `json:"source_port"`
-	DestinationIP   string    `json:"destination_ip"`
-	DestinationPort uint16    `json:"destination_port"`
-	PacketsForward  uint64    `json:"packets_forward"`
-	PacketsReverse  uint64    `json:"packets_reverse"`
-	BytesForward    uint64    `json:"bytes_forward"`
-	BytesReverse    uint64    `json:"bytes_reverse"`
-	FirstSeen       time.Time `json:"first_seen"`
-	LastSeen        time.Time `json:"last_seen"`
-	Direction       string    `json:"direction"`
+	ID                string       `json:"id"`
+	SensorID          string       `json:"sensor_id"`
+	Protocol          string       `json:"protocol"`
+	SourceIP          string       `json:"source_ip"`
+	SourcePort        uint16       `json:"source_port"`
+	DestinationIP     string       `json:"destination_ip"`
+	DestinationPort   uint16       `json:"destination_port"`
+	PacketsForward    uint64       `json:"packets_forward"`
+	PacketsReverse    uint64       `json:"packets_reverse"`
+	BytesForward      uint64       `json:"bytes_forward"`
+	BytesReverse      uint64       `json:"bytes_reverse"`
+	FirstSeen         time.Time    `json:"first_seen"`
+	LastSeen          time.Time    `json:"last_seen"`
+	Direction         string       `json:"direction"`
+	InitiatorIP       string       `json:"initiator_ip"`
+	InitiatorPort     uint16       `json:"initiator_port"`
+	ResponderIP       string       `json:"responder_ip"`
+	ResponderPort     uint16       `json:"responder_port"`
+	InitiatorPackets  uint64       `json:"initiator_packets"`
+	ResponderPackets  uint64       `json:"responder_packets"`
+	InitiatorBytes    uint64       `json:"initiator_bytes"`
+	ResponderBytes    uint64       `json:"responder_bytes"`
+	InitiatorInferred bool         `json:"initiator_inferred"`
+	Initiator         FlowEndpoint `json:"initiator"`
+	Responder         FlowEndpoint `json:"responder"`
+}
+
+type FlowEndpoint struct {
+	IP         string      `json:"ip"`
+	Port       uint16      `json:"port"`
+	AssetID    string      `json:"asset_id,omitempty"`
+	Name       string      `json:"name"`
+	DeviceType string      `json:"device_type"`
+	Vendor     string      `json:"vendor,omitempty"`
+	Local      bool        `json:"local"`
+	Geo        GeoLocation `json:"geo"`
+}
+
+type GeoLocation struct {
+	Scope             string  `json:"scope"`
+	City              string  `json:"city,omitempty"`
+	Region            string  `json:"region,omitempty"`
+	Country           string  `json:"country,omitempty"`
+	CountryCode       string  `json:"country_code,omitempty"`
+	ContinentCode     string  `json:"continent_code,omitempty"`
+	Latitude          float64 `json:"latitude,omitempty"`
+	Longitude         float64 `json:"longitude,omitempty"`
+	Approximate       bool    `json:"approximate"`
+	Source            string  `json:"source,omitempty"`
+	DatabaseAvailable bool    `json:"database_available"`
+}
+
+type NetworkSuggestion struct {
+	Interface string `json:"interface"`
+	Address   string `json:"address"`
+	CIDR      string `json:"cidr"`
 }
 
 type Alert struct {

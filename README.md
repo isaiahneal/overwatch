@@ -1,6 +1,6 @@
 # Overcast
 
-**Version 1.0.0-alpha.1 — Phoenix**
+**Version 1.0.0-alpha.1 — Overcast**
 
 Overcast is a local-first network detection, asset-intelligence, and
 observability platform for networks you own or are explicitly authorized to
@@ -8,7 +8,7 @@ monitor. It resolves devices from evidence, aggregates communication flows,
 tracks changes, performs bounded active discovery, and explains why each signal
 fired.
 
-Phoenix is a foundational alpha, not a production-readiness claim. The complete
+Overcast is a foundational alpha, not a production-readiness claim. The complete
 fixture/demo path is operational; remote sensor mTLS, native Linux AF_PACKET,
 high-volume table partitioning, and hardware capture acceptance remain explicit
 follow-up work.
@@ -38,8 +38,13 @@ flowchart LR
     API --> UI[React console]
     API --> CLI[Go CLI]
     A[Authorized discovery] -->|replaceable backend| N[Bounded Nmap enrichment]
-    N --> S
+N --> S
 ```
+
+The console preserves the observed initiator/responder direction for every
+conversation, resolves local device classes into recognizable icons, and uses
+an optional local MaxMind-compatible city database for approximate public-IP
+geography. No address is sent to a hosted geolocation API.
 
 ## Quick start on macOS
 
@@ -97,7 +102,7 @@ unauthorized.
 
 ## Why PostgreSQL 18
 
-Phoenix targets PostgreSQL **18.6**, the current stable 18 maintenance release,
+Overcast targets PostgreSQL **18.6**, the current stable 18 maintenance release,
 instead of inheriting a PostgreSQL 16 default from older tooling. PostgreSQL 19
 is still a beta line, so it is not an appropriate durable-state default for this
 alpha. Compose pins the exact PostgreSQL 18.6 Alpine image digest and uses the
@@ -119,13 +124,25 @@ execution. Targets are passed as an argument vector, grouped into bounded
 batches, protected by deadlines, and cancelled by killing the process group.
 There is no arbitrary Nmap argument or NSE passthrough.
 
+The console detects attached private IPv4 networks and offers a bounded `/24`
+as the one-click fast-discovery scope. The scanner remains replaceable; Nmap is
+an implementation behind the backend interface, not the product data model.
+
+## Approximate endpoint geography
+
+Set `enrichment.geoip.database_path` to a local MaxMind-compatible city MMDB.
+The default path is `data/geoip/dbip-city-lite.mmdb`. DB-IP Lite is supported
+and requires visible DB-IP attribution under its CC BY 4.0 license. Geography
+is approximate—especially for VPN, mobile, CDN, and anycast addresses—and never
+represents a device's exact physical location.
+
 ## Supported paths
 
 | Path | macOS | Linux | Evidence in this alpha |
 |---|---:|---:|---|
 | Demo and PCAP replay | Yes | Yes | Automated and browser E2E tested |
 | Zeek/Suricata JSON import | Yes | Yes | Fixture and fuzz tested |
-| Live libpcap capture | Build tag | Build tag | Compiles; hardware not accepted here |
+| Live libpcap capture | Build tag | Build tag | Real macOS `en0` path accepted locally; other hosts remain environment-specific |
 | Native AF_PACKET/eBPF | No | Deferred | Alpha.2 target |
 | Local control plane | Yes | Yes | Tested on macOS; CI matrix defined |
 | Remote mTLS sensor | Deferred | Deferred | Protobuf contract exists; JSON bearer transport is local-alpha only |

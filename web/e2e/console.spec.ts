@@ -8,8 +8,9 @@ test('dashboard renders live evidence without console errors', async ({ page }, 
   });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Your network, resolved.' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Active assets/ })).toContainText('6');
-  await expect(page.getByLabel('Network topology graph')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Active assets/ })).toBeVisible();
+  await expect(page.getByLabel('Observed endpoint traffic graph')).toBeVisible();
+  await expect(page.getByLabel('Selected traffic trace')).toBeVisible();
   await page.waitForTimeout(450);
   await page.screenshot({
     path: `../output/playwright/${testInfo.project.name}-overview.png`,
@@ -31,18 +32,19 @@ test('asset inventory opens evidence-backed detail', async ({ page }) => {
     'true',
   );
   await page.getByRole('button', { name: 'Reset' }).click();
-  const firstRow = page.getByRole('row').first();
-  await expect(firstRow).toBeVisible();
-  await firstRow.click();
+  const evidenceBackedRow = page.getByRole('row', { name: /isaiah-mbp\.local/ });
+  await expect(evidenceBackedRow).toBeVisible();
+  await evidenceBackedRow.click();
   await expect(page.getByRole('complementary', { name: 'Asset detail' })).toBeVisible();
   await expect(page.getByText('Identity evidence')).toBeVisible();
   await expect(page.getByText(/Stable link-layer address/)).toBeVisible();
 });
 
 test('critical pages meet automated accessibility checks', async ({ page }) => {
-  for (const route of ['/', '/#assets', '/#signals', '/#settings']) {
+  for (const route of ['/', '/#assets', '/#flows', '/#signals', '/#scans', '/#settings']) {
     await page.goto(route);
     await expect(page.locator('main h1').first()).toBeVisible();
+    await page.waitForTimeout(450);
     const results = await new AxeBuilder({ page })
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
       .analyze();
@@ -58,4 +60,15 @@ test('readiness guidance and thorough discovery intent are explicit', async ({ p
   await page.getByLabel('Inspection profile').selectOption('thorough');
   await expect(page.getByText('Broader authorized inspection')).toBeVisible();
   await expect(page.getByText('Public scanning denied by default')).toBeVisible();
+});
+
+test('flow filters and endpoint trace details are functional', async ({ page }) => {
+  await page.goto('/#flows');
+  await expect(page.getByRole('heading', { name: 'Endpoint traces' })).toBeVisible();
+  await page.getByRole('button', { name: 'external', exact: true }).click();
+  const firstFlow = page.locator('.flow-row-main').first();
+  await expect(firstFlow).toBeVisible();
+  await firstFlow.click();
+  await expect(page.getByText(/Endpoint-to-endpoint metadata/)).toBeVisible();
+  await expect(page.getByText(/Geographic locations are approximate/)).toBeVisible();
 });

@@ -15,12 +15,12 @@ untrusted.
 
 ## Threats and controls
 
-| Threat | Phoenix control | Residual risk / status |
+| Threat | Overcast control | Residual risk / status |
 |---|---|---|
 | Privileged capture compromise | Sensor is a separate binary/process; server never needs root; sensor accepts no arbitrary command channel; systemd capability set is bounded | Runtime privilege dropping after opening libpcap is not yet implemented; hardware acceptance pending |
 | Malicious packet input | gopacket parsing, hard 1 MiB packet rejection in replay, fuzz tests, metadata-only output | Parser/library vulnerabilities remain dependency risk |
 | Packet payload leakage | Payload bytes are never copied into normalized events; config rejects payload retention | DNS names and network relationships remain sensitive metadata |
-| Malformed Nmap XML | 16 MiB stdout cap, 64 KiB stderr cap, DTD/entity rejection, strict XML parser, address/port validation, fuzz fixtures | Nmap itself remains a privileged external dependency if deployed incorrectly |
+| Malformed Nmap XML | 16 MiB stdout cap, 64 KiB stderr cap, only Nmap's exact inert `DOCTYPE nmaprun` is stripped, every other DTD/entity is rejected, strict XML parser, address/port validation, fuzz fixtures | Nmap itself remains a privileged external dependency if deployed incorrectly |
 | Malformed Zeek/Suricata JSON | 1 MiB record cap, typed parsers, required fields, version/source attribution, unknown-field tolerance, fixtures and fuzzing | File import currently stops on the first malformed line; batch quarantine UX is alpha.2 work |
 | Sensor impersonation | Optional per-sensor high-entropy bearer token; only SHA-256 token hashes in config; constant-time comparison | Local HTTP bearer transport is not suitable for untrusted remote networks; mTLS is deferred and remote use is unsupported |
 | Replay attacks | Unique event ID and idempotency key make replay state-safe | A captured bearer token can submit new unique events until revoked; certificate enrollment/expiry is deferred |

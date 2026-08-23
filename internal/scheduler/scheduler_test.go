@@ -34,7 +34,7 @@ type fixtureStore struct {
 
 func (store *fixtureStore) CreateScan(context.Context, contracts.ScanRun) error { return nil }
 func (store *fixtureStore) UpdateScan(_ context.Context, scan contracts.ScanRun) error {
-	if scan.Status == "completed" || scan.Status == "failed" || scan.Status == "cancelled" {
+	if scan.Status == "completed" || scan.Status == "partial" || scan.Status == "failed" || scan.Status == "cancelled" {
 		store.final <- scan
 	}
 	return nil

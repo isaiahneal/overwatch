@@ -19,6 +19,7 @@ import (
 
 	"github.com/isaiahneal/overcast/internal/auth"
 	"github.com/isaiahneal/overcast/internal/config"
+	"github.com/isaiahneal/overcast/internal/discovery"
 	"github.com/isaiahneal/overcast/internal/events"
 	"github.com/isaiahneal/overcast/internal/ids"
 	"github.com/isaiahneal/overcast/internal/scheduler"
@@ -65,6 +66,7 @@ func (server *Server) routes() {
 	server.mux.HandleFunc("GET /api/v1/alerts", server.listAlerts)
 	server.mux.HandleFunc("POST /api/v1/alerts/{id}/{action}", server.updateAlert)
 	server.mux.HandleFunc("GET /api/v1/scans", server.listScans)
+	server.mux.HandleFunc("GET /api/v1/discovery/suggestions", server.discoverySuggestions)
 	server.mux.HandleFunc("GET /api/v1/sensors", server.listSensors)
 	server.mux.HandleFunc("POST /api/v1/scans", server.scheduleScan)
 	server.mux.HandleFunc("POST /api/v1/scans/{id}/cancel", server.cancelScan)
@@ -183,6 +185,15 @@ func (server *Server) listFlows(writer http.ResponseWriter, request *http.Reques
 		return
 	}
 	writeJSON(writer, http.StatusOK, page)
+}
+
+func (server *Server) discoverySuggestions(writer http.ResponseWriter, request *http.Request) {
+	validator, err := discovery.NewScopeValidator(server.config.AuthorizedScopes, 4096)
+	if err != nil {
+		server.internalError(writer, request, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"items": discovery.NetworkSuggestions(validator)})
 }
 
 func (server *Server) listAlerts(writer http.ResponseWriter, request *http.Request) {

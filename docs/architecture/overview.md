@@ -1,8 +1,8 @@
-# Phoenix architecture
+# Overcast architecture
 
 ## Shape and boundaries
 
-Phoenix is a Go-first modular monolith with one separately privileged sensor
+Overcast is a Go-first modular monolith with one separately privileged sensor
 boundary. The control plane owns ingestion, identity, detections, discovery
 scheduling, retention, REST/SSE, and PostgreSQL access. React is a client of the
 same `/api/v1` used by the CLI; it has no parallel business logic or fake data
@@ -62,7 +62,7 @@ privileged sensor                         unprivileged control plane
    ranges before scheduling and expands at most the configured target maximum.
 3. The scheduler records the full validated target set, operator, profile,
    scanner version, effective safe options, and expected batch count.
-4. `scanner.Backend` executes the selected implementation. Phoenix ships an
+4. `scanner.Backend` executes the selected implementation. Overcast ships an
    Nmap backend, not an Nmap-shaped product API.
 5. Targets are divided into bounded batches. A small worker count runs processes
    with deadlines; target strings are argument-vector elements, never shell
@@ -136,13 +136,14 @@ known alpha.2 items.
 
 ## Database model
 
-PostgreSQL 18.6 is the sole durable store. `migrations/000001_phoenix.sql` is an
-explicit, checksum-protected, advisory-locked, forward-only foundational
-migration. It creates operational state, identity/evidence, flows, scans and
-batches, detections/alerts, quarantine, retention jobs, and audit history.
+PostgreSQL 18.6 is the sole durable store. The checksum-protected,
+advisory-locked migrations are forward-only. `000001` creates the foundational
+model; `000002` preserves observed initiator/responder orientation separately
+from the canonical bidirectional key and backfills older rows as explicitly
+inferred.
 
 High-volume tables have time/order indexes and explicit configured retention.
-Phoenix does not yet claim production-scale time partitioning; introducing it
+Overcast does not yet claim production-scale time partitioning; introducing it
 without representative load and a migration/rollback story would add risk.
 
 The retention job runs at control-plane startup and every 24 hours. It deletes
@@ -184,8 +185,10 @@ and has heartbeat/cancellation plus bounded subscriber queues.
 React 19, strict TypeScript, Vite, React Query, React Virtual, and Lucide are
 exactly pinned in the lockfile. The visual system is dark-first, accessible,
 calm, and evidence-dense. Dashboard metrics are real queries and link into their
-underlying asset/flow/alert/scan views. The topology uses actual persisted flows,
-collapses external peers, and provides a semantic tabular alternative.
+underlying asset/flow/alert/scan views. The Network Field renders actual
+persisted endpoint conversations, preserves direction, weights paths by bytes,
+shows device-class icons and approximate public-IP geography, and provides a
+semantic tabular alternative. Its local MMDB lookup does not call a cloud API.
 
 The browser never calls fetch from scattered components: `web/src/lib/api.ts`
 is the typed boundary and React Query centralizes caching/invalidation. Error,

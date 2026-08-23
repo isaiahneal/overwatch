@@ -46,6 +46,28 @@ func TestSyntheticDiscoveryFixture(t *testing.T) {
 	}
 }
 
+func TestClassifyDirectionRecognizesInterfaceGlobalAddress(t *testing.T) {
+	local := []string{"2600:4040:2a07:1e00::152"}
+	if direction := classifyDirection(local[0], "2606:4700:4700::1111", local); direction != "outbound" {
+		t.Fatalf("global interface source classified as %s", direction)
+	}
+	if direction := classifyDirection("2606:4700:4700::1111", local[0], local); direction != "inbound" {
+		t.Fatalf("global interface destination classified as %s", direction)
+	}
+}
+
+func TestClassifyDirectionTreatsAdministrativeMulticastAsLocal(t *testing.T) {
+	if direction := classifyDirection("192.168.1.10", "239.255.255.250", nil); direction != "east-west" {
+		t.Fatalf("multicast destination classified as %s", direction)
+	}
+}
+
+func TestClassifyDirectionTreatsDHCPBroadcastAsLocal(t *testing.T) {
+	if direction := classifyDirection("0.0.0.0", "255.255.255.255", nil); direction != "east-west" {
+		t.Fatalf("DHCP broadcast classified as %s", direction)
+	}
+}
+
 func BenchmarkSyntheticPCAPReplay(b *testing.B) {
 	path := filepath.Join("..", "..", "fixtures", "pcaps", "overcast-discovery.pcap")
 	b.ReportAllocs()
