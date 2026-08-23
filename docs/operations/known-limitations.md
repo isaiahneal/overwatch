@@ -1,0 +1,36 @@
+# Known limitations — 1.0.0-alpha.1
+
+These are release boundaries, not hidden production claims.
+
+1. Remote sensor mTLS, certificate enrollment/rotation, and Unix-domain socket
+   transport are not operational. The v1 protobuf defines the future boundary;
+   local HTTP/JSON bearer transport is the implemented alpha path.
+2. Linux uses the generic libpcap build tag. Native AF_PACKET/eBPF, fanout, and
+   hardware performance/packet-drop acceptance are not complete.
+3. The rebuild environment did not validate a physical interface, root/capability
+   installation, launchd/systemd activation, or multi-sensor clock behavior.
+4. Active discovery uses a replaceable Nmap enrichment backend. Native staged
+   route/interface-aware ARP/ND probing, responsive-host TTL cache, adaptive
+   batch sizing from historical runtime, and an alternate enrichment backend
+   remain.
+5. High-volume PostgreSQL tables are indexed and retained but not time
+   partitioned. Database ingestion is transactional per aggregate event, not a
+   tuned COPY/batch writer.
+6. Deterministic detections cover new assets, IP conflicts, new services, and
+   sensor packet drops. Behavioral rolling baselines and the broader detector
+   catalog are not implemented.
+7. Manual merge/split is reversible and audited through API/CLI, but candidate
+   scoring, a UI merge workbench, arbitrary observation reassignment, vendor/OUI
+   enrichment, and full classification are incomplete.
+8. Asset detail focuses on identity evidence, current addresses, services, and
+   presence. Full DNS/peer/timeline/scan-history/note/tag editing views are
+   incomplete.
+9. Topology is evidence-backed and accessible but advanced time/protocol/type
+   filters, focus expansion, and very-large-graph sampling controls remain.
+10. Arbitrary time-range deletion, per-asset erasure preview, external-IP
+    anonymization, notifications, and provider-neutral AI execution are absent.
+11. OpenAPI is checked in and served but client/server code generation and a
+    schema-drift generator gate are not yet wired.
+12. CI is defined but was not executed by a remote CI provider in this local
+    rebuild. Docker image build and service activation must be revalidated on a
+    clean Linux host.

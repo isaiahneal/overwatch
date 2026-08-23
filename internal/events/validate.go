@@ -1,0 +1,64 @@
+package events
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/isaiahneal/overcast/pkg/contracts"
+)
+
+var safeID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+
+func Validate(event contracts.Event, now time.Time) error {
+	var problems []error
+	if event.SchemaVersion != contracts.SchemaVersion {
+		problems = append(problems, fmt.Errorf("schema_version must be %d", contracts.SchemaVersion))
+	}
+	for label, value := range map[string]string{"event_id": event.EventID, "idempotency_key": event.IdempotencyKey, "sensor_id": event.SensorID} {
+		if !safeID.MatchString(value) {
+			problems = append(problems, fmt.Errorf("%s is missing or invalid", label))
+		}
+	}
+	if event.ObservedAt.IsZero() || event.ObservedAt.After(now.Add(10*time.Minute)) {
+		problems = append(problems, errors.New("observed_at is missing or implausibly far in the future"))
+	}
+	switch event.Kind {
+	case contracts.EventNetworkObservation, contracts.EventServiceObservation:
+		if event.Source.IP == "" && event.Source.MAC == "" {
+			problems = append(problems, errors.New("network event requires a source IP or MAC"))
+		}
+		if event.Source.IP != "" && net.ParseIP(event.Source.IP) == nil {
+			problems = append(problems, errors.New("source.ip is invalid"))
+		}
+		if event.Destination.IP != "" && net.ParseIP(event.Destination.IP) == nil {
+			problems = append(problems, errors.New("destination.ip is invalid"))
+		}
+		if event.Source.MAC != "" {
+			if _, err := net.ParseMAC(event.Source.MAC); err != nil {
+				problems = append(problems, errors.New("source.mac is invalid"))
+			}
+		}
+		if event.Kind == contracts.EventServiceObservation && event.Service == nil {
+			problems = append(problems, errors.New("service observation requires service"))
+		}
+	case contracts.EventSensorHealth:
+		if event.Health == nil {
+			problems = append(problems, errors.New("sensor health event requires health"))
+		}
+	default:
+		problems = append(problems, fmt.Errorf("unsupported event kind %q", event.Kind))
+	}
+	if len(event.Evidence) == 0 {
+		problems = append(problems, errors.New("at least one evidence item is required"))
+	}
+	for i, evidence := range event.Evidence {
+		if evidence.ID == "" || strings.TrimSpace(evidence.Source) == "" || evidence.Confidence < 0 || evidence.Confidence > 1 {
+			problems = append(problems, fmt.Errorf("evidence[%d] is invalid", i))
+		}
+	}
+	return errors.Join(problems...)
+}

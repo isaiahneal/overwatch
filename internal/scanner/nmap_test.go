@@ -1,0 +1,82 @@
+package scanner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/isaiahneal/overcast/internal/discovery"
+)
+
+const fixtureXML = `<?xml version="1.0"?><nmaprun scanner="nmap" version="7.99" args="safe"><host><status state="up"/><address addr="192.168.1.10" addrtype="ipv4"/><hostnames><hostname name="server.local"/></hostnames><ports><port protocol="tcp" portid="22"><state state="open"/><service name="ssh" product="OpenSSH" version="9.9" conf="10"/></port><port protocol="tcp" portid="23"><state state="closed"/></port></ports></host><runstats><finished errormsg="partial warning"/></runstats></nmaprun>`
+
+func TestParseXML(t *testing.T) {
+	run, err := ParseXML(strings.NewReader(fixtureXML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(run.Hosts) != 1 || len(run.Hosts[0].Services) != 1 || run.Hosts[0].Services[0].Port != 22 || len(run.Warnings) != 1 {
+		t.Fatalf("unexpected parse: %+v", run)
+	}
+}
+
+func TestRunnerCancellationStopsProcessGroup(t *testing.T) {
+	if testing.Short() {
+		t.Skip("process lifecycle test")
+	}
+	directory := t.TempDir()
+	script := filepath.Join(directory, "slow-scanner")
+	contents := "#!/bin/sh\nsleep 30 &\nwait\n"
+	if err := os.WriteFile(script, []byte(contents), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	validator, _ := discovery.NewScopeValidator([]string{"192.168.1.0/24"}, 10)
+	runner := Runner{Executable: script, Scope: validator}
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(100*time.Millisecond, cancel)
+	started := time.Now()
+	results, err := runner.Scan(ctx, []netip.Addr{netip.MustParseAddr("192.168.1.10")}, Profile{Name: "fast", Timeout: time.Minute, HostTimeout: time.Second, BatchSize: 1, ParallelBatches: 1})
+	if err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatalf("unexpected scan error: %v", err)
+	}
+	if time.Since(started) > 3*time.Second || len(results) != 1 || results[0].Error == "" {
+		t.Fatalf("cancellation was not bounded: elapsed=%s results=%s", time.Since(started), fmt.Sprint(results))
+	}
+}
+
+func TestParseXMLRejectsDeclarationsAndMalformedInput(t *testing.T) {
+	for _, input := range []string{`<!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]><nmaprun/>`, `<nmaprun><host></nmaprun>`} {
+		if _, err := ParseXML(strings.NewReader(input)); err == nil {
+			t.Fatalf("unsafe XML accepted: %s", input)
+		}
+	}
+}
+
+func TestArgumentsDoNotProvideRawPassthrough(t *testing.T) {
+	profile := Profile{Name: "routine", Timeout: time.Minute, HostTimeout: 10 * time.Second, BatchSize: 10, ParallelBatches: 1, ServiceDetection: true}
+	args := arguments(profile, []string{"192.168.1.1"})
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "-oX -") || !strings.HasSuffix(joined, "192.168.1.1") {
+		t.Fatalf("unsafe or incomplete arguments: %v", args)
+	}
+}
+
+func TestRunnerRejectsPublicTargetBeforeExecution(t *testing.T) {
+	validator, _ := discovery.NewScopeValidator([]string{"10.0.0.0/8"}, 10)
+	runner := Runner{Executable: "/definitely/not/executed", Scope: validator}
+	_, err := runner.Scan(t.Context(), []netip.Addr{netip.MustParseAddr("8.8.8.8")}, Profile{Name: "fast", Timeout: time.Minute, HostTimeout: time.Second, BatchSize: 1, ParallelBatches: 1})
+	if !errors.Is(err, discovery.ErrPublicDenied) {
+		t.Fatalf("expected public denial, got %v", err)
+	}
+}
+
+func FuzzParseXML(f *testing.F) {
+	f.Add(fixtureXML)
+	f.Fuzz(func(t *testing.T, input string) { _, _ = ParseXML(strings.NewReader(input)) })
+}

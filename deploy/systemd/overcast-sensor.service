@@ -1,0 +1,22 @@
+[Unit]
+Description=Overcast privileged packet metadata sensor
+After=network-online.target overcast-server.service
+
+[Service]
+Type=simple
+User=overcast-sensor
+Group=overcast-sensor
+Environment=OVERCAST_CONFIG=/etc/overcast/overcast.yaml
+EnvironmentFile=-/etc/overcast/sensor.env
+ExecStart=/usr/local/bin/overcast sensor run --interface eth0
+AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/overcast/spool
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

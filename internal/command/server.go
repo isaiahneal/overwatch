@@ -1,0 +1,109 @@
+package command
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/isaiahneal/overcast/internal/api"
+	"github.com/isaiahneal/overcast/internal/config"
+	"github.com/isaiahneal/overcast/internal/discovery"
+	"github.com/isaiahneal/overcast/internal/events"
+	"github.com/isaiahneal/overcast/internal/scanner"
+	"github.com/isaiahneal/overcast/internal/scheduler"
+	"github.com/isaiahneal/overcast/internal/storage/postgres"
+	"github.com/isaiahneal/overcast/internal/telemetry"
+	"github.com/isaiahneal/overcast/internal/version"
+)
+
+func runServer(parent context.Context, cfg config.Config) error {
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	store, err := postgres.Open(ctx, cfg.Database)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	store.ConfigureDetections(cfg.Detections.Rules)
+	if err := postgres.Migrate(ctx, store.Pool()); err != nil {
+		return fmt.Errorf("apply migrations: %w", err)
+	}
+	validator, err := discovery.NewScopeValidator(cfg.AuthorizedScopes, 4096)
+	if err != nil {
+		return err
+	}
+	bus := events.NewBus(32)
+	metrics := &telemetry.Metrics{}
+	go runRetentionLoop(ctx, store, cfg.Retention, metrics, logger)
+	scanBackend := scanner.Runner{Executable: "nmap", Scope: validator}
+	scanScheduler := scheduler.New(ctx, store, validator, scanBackend, cfg.ScanProfiles, bus, metrics)
+	defer scanScheduler.Close()
+	apiServer := api.New(cfg, store, scanScheduler, bus, metrics, logger)
+	httpServer := &http.Server{
+		Addr:              cfg.Server.ListenAddress,
+		Handler:           apiServer.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       cfg.Server.ReadTimeout.Value(),
+		WriteTimeout:      0, // SSE has its own heartbeat and request cancellation.
+		IdleTimeout:       90 * time.Second,
+		MaxHeaderBytes:    32 << 10,
+	}
+	result := make(chan error, 1)
+	go func() {
+		logger.Info("Overcast control plane starting", "version", version.Version, "listen_address", cfg.Server.ListenAddress)
+		result <- httpServer.ListenAndServe()
+	}()
+	select {
+	case err := <-result:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return fmt.Errorf("serve control plane: %w", err)
+	case <-ctx.Done():
+		shutdownContext, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := httpServer.Shutdown(shutdownContext); err != nil {
+			return fmt.Errorf("graceful shutdown: %w", err)
+		}
+		logger.Info("Overcast control plane stopped cleanly")
+		return nil
+	}
+}
+
+func runRetentionLoop(ctx context.Context, store *postgres.Store, policy config.Retention, metrics *telemetry.Metrics, logger *slog.Logger) {
+	run := func() {
+		result, err := store.RunRetention(ctx, policy, time.Now(), false)
+		if err != nil {
+			metrics.RetentionFailures.Add(1)
+			logger.Error("retention job failed", "error", err)
+			return
+		}
+		metrics.RetentionRuns.Add(1)
+		var deleted uint64
+		for _, count := range result.DeletedCounts {
+			if count > 0 {
+				deleted += uint64(count)
+			}
+		}
+		metrics.RetentionDeleted.Add(deleted)
+		logger.Info("retention job completed", "job_id", result.JobID, "deleted_rows", deleted)
+	}
+	run()
+	ticker := time.NewTicker(24 * time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			run()
+		}
+	}
+}

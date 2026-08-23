@@ -1,0 +1,71 @@
+# Privacy and data lifecycle
+
+Network metadata can reveal people, routines, applications, and relationships
+even when no payload is stored. Overcast therefore treats minimization as an
+enforced product boundary rather than a settings slogan.
+
+## Defaults
+
+- No packet payloads, credentials, HTTP bodies, or response bodies.
+- DNS question metadata is optional and can be replaced by a short SHA-256
+  identifier with `privacy.redact_domains`.
+- HTTP host/user-agent parsing is disabled and not implemented in alpha.1.
+- No cloud telemetry and no external AI provider.
+- Control plane and PostgreSQL are local.
+- Observations retain 30 days, flows 14 days, and audit history 365 days by
+  default. All windows are typed and bounded.
+- External addresses remain exact because flow investigation needs them;
+  truncation/anonymization is deferred.
+
+The Settings page shows the effective redacted configuration. `overcast --json
+config validate` shows the complete effective
+configuration without database credentials or sensor token hashes.
+
+## What is stored
+
+Normalized observations can include sensor/interface, timestamp, MAC and IP
+addresses, ports, transport, VLAN, counters, flags, direction, hostname, bounded
+DNS/discovery metadata, source attribution, evidence, and confidence. Derived
+tables store asset identity links, flows, services, scan history, detections,
+alert transitions, and audits.
+
+Raw malformed JSON may be retained in quarantine up to the 1 MiB ingestion
+limit. Quarantine follows the observation retention window. Malformed non-JSON
+input stores only its reason because `raw_event` is JSON-typed.
+
+## Retention and deletion
+
+Preview configured deletion:
+
+```bash
+overcast --json retention run --dry-run
+```
+
+Apply it:
+
+```bash
+overcast retention run
+```
+
+The job transactionally removes expired observations, flows, audit events, and
+quarantine records, then records its own outcome and counts. Observation-linked
+service/protocol/DNS evidence follows foreign-key cascade rules. Assets and
+operator identity actions persist because deleting time-series evidence must not
+silently erase durable labels or the accountability trail.
+
+CSV export is available for assets and flows. Exported files are outside
+Overcast retention and must be protected/deleted by the operator.
+
+Alpha.1 does not yet provide arbitrary time-range deletion or a fully cascading
+asset erasure UI. Those operations need previewable impact reports and explicit
+handling of immutable audit records; their absence is a documented limitation,
+not hidden behavior. Never delete PostgreSQL volumes to approximate per-asset
+erasure without a backup.
+
+## AI
+
+AI is disabled at validation time in Phoenix alpha.1. No metadata is transmitted
+to an AI provider. Any future provider layer must show a data preview, support
+redaction/model/cost/time limits, record an audit event, cite internal evidence
+IDs, and retain a deterministic local fallback. It may not perform remediation
+or offensive action.

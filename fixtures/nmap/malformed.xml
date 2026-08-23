@@ -1,0 +1,2 @@
+<!DOCTYPE nmaprun [<!ENTITY forbidden SYSTEM "file:///etc/passwd">]>
+<nmaprun>&forbidden;</nmaprun>

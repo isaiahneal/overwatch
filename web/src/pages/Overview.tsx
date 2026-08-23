@@ -1,0 +1,307 @@
+import type { LucideIcon } from 'lucide-react';
+import {
+  Activity,
+  ArrowUpRight,
+  Box,
+  CircleAlert,
+  Radar,
+  Radio,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react';
+import type { Alert, Asset, Flow, ScanRun, Sensor, Summary } from '../lib/api';
+import { relativeTime } from '../lib/api';
+import { Topology } from '../components/Topology';
+
+type PageName = 'overview' | 'assets' | 'flows' | 'alerts' | 'scans' | 'sensors';
+
+interface OverviewProps {
+  summary: Summary;
+  assets: Asset[];
+  flows: Flow[];
+  alerts: Alert[];
+  scans: ScanRun[];
+  sensors: Sensor[];
+  navigate: (page: PageName) => void;
+  onSelectAsset: (id: string) => void;
+}
+
+export function Overview({
+  summary,
+  assets,
+  flows,
+  alerts,
+  scans,
+  sensors,
+  navigate,
+  onSelectAsset,
+}: OverviewProps) {
+  const latestScan = scans[0];
+  const sensor = sensors[0];
+  return (
+    <div className="page-stack overview-page">
+      <section className="welcome-band">
+        <div>
+          <div className="eyebrow with-icon">
+            <Sparkles aria-hidden="true" /> Phoenix intelligence layer
+          </div>
+          <h1>Your network, resolved.</h1>
+          <p>
+            Identity, behavior, and change—assembled from evidence your sensors actually observed.
+          </p>
+        </div>
+        <button type="button" className="primary-button scan-now" onClick={() => navigate('scans')}>
+          <Radar aria-hidden="true" /> Run discovery <ArrowUpRight aria-hidden="true" />
+        </button>
+      </section>
+
+      <section className="metrics-grid" aria-label="Network summary">
+        <Metric
+          icon={Box}
+          label="Active assets"
+          value={summary.active_assets}
+          detail={`${String(summary.new_assets)} new today`}
+          tone="mint"
+          onClick={() => navigate('assets')}
+        />
+        <Metric
+          icon={CircleAlert}
+          label="Open signals"
+          value={summary.open_alerts}
+          detail={
+            summary.critical_alerts
+              ? `${String(summary.critical_alerts)} critical`
+              : 'No critical alerts'
+          }
+          tone="amber"
+          onClick={() => navigate('alerts')}
+        />
+        <Metric
+          icon={Activity}
+          label="Observed flows"
+          value={flows.length}
+          detail="Current evidence window"
+          tone="blue"
+          onClick={() => navigate('flows')}
+        />
+        <Metric
+          icon={Radio}
+          label="Sensor drops"
+          value={summary.sensor_packet_drops}
+          detail={summary.sensor_packet_drops > 100 ? 'Needs review' : 'Within expected range'}
+          tone={summary.sensor_packet_drops > 100 ? 'rose' : 'violet'}
+          onClick={() => navigate('sensors')}
+        />
+      </section>
+
+      <section className="overview-grid">
+        <article className="panel topology-panel">
+          <PanelHeader
+            eyebrow="Observed relationships"
+            title="Network field"
+            action="Explore flows"
+            onAction={() => navigate('flows')}
+          />
+          <Topology assets={assets} flows={flows} onSelectAsset={onSelectAsset} />
+        </article>
+
+        <article className="panel signal-panel">
+          <PanelHeader
+            eyebrow="Explainable detections"
+            title="Signals requiring attention"
+            action="View all"
+            onAction={() => navigate('alerts')}
+          />
+          <div className="signal-list">
+            {alerts.slice(0, 5).map((alert) => (
+              <button
+                type="button"
+                className="signal-row"
+                key={alert.id}
+                onClick={() => navigate('alerts')}
+              >
+                <span className={`severity-bar ${alert.severity}`} />
+                <span className="signal-copy">
+                  <strong>{alert.title}</strong>
+                  <span>{alert.why}</span>
+                </span>
+                <span className="signal-meta">
+                  <i className={`severity-dot ${alert.severity}`} />
+                  {alert.severity}
+                  <small>{relativeTime(alert.last_occurrence)}</small>
+                </span>
+              </button>
+            ))}
+            {alerts.length === 0 && (
+              <EmptyLine
+                icon={ShieldCheck}
+                text="No open signals. Overcast will explain changes here."
+              />
+            )}
+          </div>
+        </article>
+      </section>
+
+      <section className="triple-grid">
+        <article className="panel compact-panel">
+          <PanelHeader
+            eyebrow="Identity engine"
+            title="Recently resolved"
+            action="Inventory"
+            onAction={() => navigate('assets')}
+          />
+          <div className="mini-asset-list">
+            {assets.slice(0, 4).map((asset, index) => (
+              <button type="button" key={asset.id} onClick={() => onSelectAsset(asset.id)}>
+                <span className={`device-glyph glyph-${String((index % 4) + 1)}`}>
+                  <Box aria-hidden="true" />
+                </span>
+                <span>
+                  <strong>{asset.display_name}</strong>
+                  <small>{asset.ips[0] ?? 'Address pending'}</small>
+                </span>
+                <em>{Math.round(asset.identity_confidence * 100)}%</em>
+              </button>
+            ))}
+          </div>
+        </article>
+        <article className="panel compact-panel scan-card">
+          <PanelHeader
+            eyebrow="Authorized discovery"
+            title="Latest scan"
+            action="History"
+            onAction={() => navigate('scans')}
+          />
+          {latestScan ? (
+            <div className="scan-summary">
+              <div className={`scan-ring ${latestScan.status}`}>
+                <Radar aria-hidden="true" />
+                <span>{latestScan.status}</span>
+              </div>
+              <div className="scan-facts">
+                <div>
+                  <strong>{latestScan.authorized_scope}</strong>
+                  <span>{latestScan.profile} profile</span>
+                </div>
+                <div>
+                  <strong>{latestScan.discovered_assets}</strong>
+                  <span>assets found</span>
+                </div>
+                <div>
+                  <strong>{latestScan.batch_count}</strong>
+                  <span>bounded batches</span>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <EmptyLine icon={Radar} text="No discovery runs yet. Authorized scopes are ready." />
+          )}
+        </article>
+        <article className="panel compact-panel sensor-card">
+          <PanelHeader
+            eyebrow="Telemetry health"
+            title="Sensor posture"
+            action="Details"
+            onAction={() => navigate('sensors')}
+          />
+          {sensor ? (
+            <div className="sensor-summary">
+              <div className="sensor-wave">
+                <i />
+                <i />
+                <i />
+                <i />
+                <i />
+                <i />
+              </div>
+              <div className="sensor-title">
+                <span className={`status-light ${sensor.capture_state}`} />
+                <strong>{sensor.name}</strong>
+                <span>{sensor.capture_state}</span>
+              </div>
+              <div className="sensor-facts">
+                <span>
+                  <b>{sensor.packet_rate.toLocaleString()}</b> pkt/s
+                </span>
+                <span>
+                  <b>{sensor.packet_drops.toLocaleString()}</b> drops
+                </span>
+                <span>
+                  <b>{sensor.clock_drift_ms}</b> ms drift
+                </span>
+              </div>
+            </div>
+          ) : (
+            <EmptyLine icon={Radio} text="No sensor heartbeat has arrived yet." />
+          )}
+        </article>
+      </section>
+    </div>
+  );
+}
+
+function Metric({
+  icon: Icon,
+  label,
+  value,
+  detail,
+  tone,
+  onClick,
+}: {
+  icon: LucideIcon;
+  label: string;
+  value: number;
+  detail: string;
+  tone: string;
+  onClick: () => void;
+}) {
+  return (
+    <button type="button" className={`metric-card ${tone}`} onClick={onClick}>
+      <span className="metric-icon">
+        <Icon aria-hidden="true" />
+      </span>
+      <span className="metric-copy">
+        <small>{label}</small>
+        <strong>{value.toLocaleString()}</strong>
+        <em>{detail}</em>
+      </span>
+      <span className="metric-arrow">
+        <ArrowUpRight aria-hidden="true" />
+      </span>
+    </button>
+  );
+}
+
+function PanelHeader({
+  eyebrow,
+  title,
+  action,
+  onAction,
+}: {
+  eyebrow: string;
+  title: string;
+  action: string;
+  onAction: () => void;
+}) {
+  return (
+    <header className="panel-header">
+      <div>
+        <span>{eyebrow}</span>
+        <h2>{title}</h2>
+      </div>
+      <button type="button" onClick={onAction}>
+        {action}
+        <ArrowUpRight aria-hidden="true" />
+      </button>
+    </header>
+  );
+}
+
+function EmptyLine({ icon: Icon, text }: { icon: LucideIcon; text: string }) {
+  return (
+    <div className="empty-line">
+      <Icon aria-hidden="true" />
+      <span>{text}</span>
+    </div>
+  );
+}

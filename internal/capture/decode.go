@@ -1,0 +1,203 @@
+package capture
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/gopacket/gopacket"
+	"github.com/gopacket/gopacket/layers"
+	"github.com/gopacket/gopacket/pcapgo"
+	"github.com/isaiahneal/overcast/pkg/contracts"
+)
+
+type DecodeOptions struct {
+	SensorID      string
+	Interface     string
+	IncludeDNS    bool
+	RedactDomains bool
+}
+
+type ReplayStats struct {
+	Packets     uint64 `json:"packets"`
+	Events      uint64 `json:"events"`
+	ParseErrors uint64 `json:"parse_errors"`
+	Bytes       uint64 `json:"bytes"`
+}
+
+func ReplayPCAP(path string, options DecodeOptions, emit func(contracts.Event) error) (ReplayStats, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return ReplayStats{}, fmt.Errorf("open PCAP: %w", err)
+	}
+	defer file.Close()
+	reader, err := pcapgo.NewReader(file)
+	if err != nil {
+		return ReplayStats{}, fmt.Errorf("read PCAP header: %w", err)
+	}
+	var stats ReplayStats
+	for {
+		data, captureInfo, err := reader.ReadPacketData()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return stats, fmt.Errorf("read PCAP packet: %w", err)
+		}
+		stats.Packets++
+		stats.Bytes += uint64(len(data))
+		if len(data) > 1<<20 {
+			stats.ParseErrors++
+			continue
+		}
+		event, ok := Decode(data, captureInfo.Timestamp, options)
+		if !ok {
+			stats.ParseErrors++
+			continue
+		}
+		if err := emit(event); err != nil {
+			return stats, err
+		}
+		stats.Events++
+	}
+	return stats, nil
+}
+
+func Decode(data []byte, observedAt time.Time, options DecodeOptions) (contracts.Event, bool) {
+	packet := gopacket.NewPacket(data, layers.LayerTypeEthernet, gopacket.DecodeOptions{Lazy: false, NoCopy: true, SkipDecodeRecovery: false})
+	if packet.ErrorLayer() != nil {
+		return contracts.Event{}, false
+	}
+	digest := sha256.Sum256(append([]byte(observedAt.UTC().Format(time.RFC3339Nano)), data...))
+	key := hex.EncodeToString(digest[:16])
+	event := contracts.Event{
+		SchemaVersion: contracts.SchemaVersion, EventID: "evt-" + key, IdempotencyKey: options.SensorID + ":pcap:" + key,
+		SensorID: options.SensorID, Kind: contracts.EventNetworkObservation, ObservedAt: observedAt.UTC(), Interface: options.Interface,
+		Packets: 1, Bytes: uint64(len(data)), Observation: "pcap", Evidence: []contracts.Evidence{{ID: "evidence-" + key, Source: "pcap", Summary: "Decoded packet metadata; payload was not retained", Confidence: 1}}, Metadata: map[string]any{},
+	}
+	if ethernetLayer := packet.Layer(layers.LayerTypeEthernet); ethernetLayer != nil {
+		ethernet := ethernetLayer.(*layers.Ethernet)
+		event.Source.MAC = ethernet.SrcMAC.String()
+		event.Destination.MAC = ethernet.DstMAC.String()
+	}
+	if vlanLayer := packet.Layer(layers.LayerTypeDot1Q); vlanLayer != nil {
+		event.VLAN = int(vlanLayer.(*layers.Dot1Q).VLANIdentifier)
+	}
+	if arpLayer := packet.Layer(layers.LayerTypeARP); arpLayer != nil {
+		arp := arpLayer.(*layers.ARP)
+		event.IPVersion = 4
+		event.Transport = "arp"
+		event.Source.IP = net.IP(arp.SourceProtAddress).String()
+		event.Destination.IP = net.IP(arp.DstProtAddress).String()
+		event.Source.MAC = net.HardwareAddr(arp.SourceHwAddress).String()
+		event.Metadata["arp_operation"] = uint16(arp.Operation)
+	}
+	if ipv4Layer := packet.Layer(layers.LayerTypeIPv4); ipv4Layer != nil {
+		ipv4 := ipv4Layer.(*layers.IPv4)
+		event.IPVersion = 4
+		event.Source.IP = ipv4.SrcIP.String()
+		event.Destination.IP = ipv4.DstIP.String()
+	}
+	if ipv6Layer := packet.Layer(layers.LayerTypeIPv6); ipv6Layer != nil {
+		ipv6 := ipv6Layer.(*layers.IPv6)
+		event.IPVersion = 6
+		event.Source.IP = ipv6.SrcIP.String()
+		event.Destination.IP = ipv6.DstIP.String()
+	}
+	if tcpLayer := packet.Layer(layers.LayerTypeTCP); tcpLayer != nil {
+		tcp := tcpLayer.(*layers.TCP)
+		event.Transport = "tcp"
+		event.Source.Port = uint16(tcp.SrcPort)
+		event.Destination.Port = uint16(tcp.DstPort)
+		event.TCPFlags = tcpFlags(tcp)
+	}
+	if udpLayer := packet.Layer(layers.LayerTypeUDP); udpLayer != nil {
+		udp := udpLayer.(*layers.UDP)
+		event.Transport = "udp"
+		event.Source.Port = uint16(udp.SrcPort)
+		event.Destination.Port = uint16(udp.DstPort)
+		if udp.SrcPort == 5353 || udp.DstPort == 5353 {
+			event.Metadata["discovery_protocol"] = "mdns"
+		}
+		if udp.SrcPort == 1900 || udp.DstPort == 1900 {
+			event.Metadata["discovery_protocol"] = "ssdp"
+		}
+	}
+	if dnsLayer := packet.Layer(layers.LayerTypeDNS); dnsLayer != nil && options.IncludeDNS {
+		dns := dnsLayer.(*layers.DNS)
+		event.Metadata["dns_id"] = dns.ID
+		event.Metadata["dns_response"] = dns.QR
+		event.Metadata["dns_response_code"] = dns.ResponseCode.String()
+		if len(dns.Questions) > 0 {
+			name := strings.TrimSuffix(string(dns.Questions[0].Name), ".")
+			if options.RedactDomains {
+				hash := sha256.Sum256([]byte(strings.ToLower(name)))
+				name = "sha256:" + hex.EncodeToString(hash[:8])
+			}
+			event.Metadata["dns_question"] = name
+			event.Metadata["dns_question_type"] = dns.Questions[0].Type.String()
+		}
+	}
+	if dhcpLayer := packet.Layer(layers.LayerTypeDHCPv4); dhcpLayer != nil {
+		dhcp := dhcpLayer.(*layers.DHCPv4)
+		event.Metadata["discovery_protocol"] = "dhcp"
+		event.Metadata["dhcp_transaction_id"] = dhcp.Xid
+		if len(dhcp.ClientHWAddr) > 0 {
+			event.Source.MAC = dhcp.ClientHWAddr.String()
+		}
+	}
+	if solicitation := packet.Layer(layers.LayerTypeICMPv6NeighborSolicitation); solicitation != nil {
+		event.Metadata["discovery_protocol"] = "ipv6_neighbor_solicitation"
+		event.Metadata["nd_target"] = solicitation.(*layers.ICMPv6NeighborSolicitation).TargetAddress.String()
+	}
+	if advertisement := packet.Layer(layers.LayerTypeICMPv6NeighborAdvertisement); advertisement != nil {
+		event.Metadata["discovery_protocol"] = "ipv6_neighbor_advertisement"
+		event.Metadata["nd_target"] = advertisement.(*layers.ICMPv6NeighborAdvertisement).TargetAddress.String()
+	}
+	if event.Transport == "" && event.Source.IP == "" {
+		return contracts.Event{}, false
+	}
+	event.Direction = classifyDirection(event.Source.IP, event.Destination.IP)
+	return event, true
+}
+
+func classifyDirection(source, destination string) string {
+	sourceIP, destinationIP := net.ParseIP(source), net.ParseIP(destination)
+	if sourceIP == nil || destinationIP == nil {
+		return "unknown"
+	}
+	sourceLocal, destinationLocal := isLocal(sourceIP), isLocal(destinationIP)
+	switch {
+	case sourceLocal && destinationLocal:
+		return "east-west"
+	case sourceLocal:
+		return "outbound"
+	case destinationLocal:
+		return "inbound"
+	default:
+		return "external"
+	}
+}
+
+func isLocal(ip net.IP) bool {
+	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast()
+}
+
+func tcpFlags(tcp *layers.TCP) uint16 {
+	var flags uint16
+	values := []struct {
+		set bool
+		bit uint16
+	}{{tcp.FIN, 1}, {tcp.SYN, 2}, {tcp.RST, 4}, {tcp.PSH, 8}, {tcp.ACK, 16}, {tcp.URG, 32}, {tcp.ECE, 64}, {tcp.CWR, 128}, {tcp.NS, 256}}
+	for _, value := range values {
+		if value.set {
+			flags |= value.bit
+		}
+	}
+	return flags
+}

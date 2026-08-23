@@ -1,0 +1,89 @@
+syntax = "proto3";
+
+package overcast.v1;
+
+option go_package = "github.com/isaiahneal/overcast/proto/overcast/v1;overcastv1";
+
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+// NormalizedEventV1 is the stable process-boundary contract for sensor
+// telemetry. Fields are additive within v1; incompatible changes require a new
+// package. JSON remains the local alpha transport while the remote mTLS/gRPC
+// enrollment boundary is completed.
+message NormalizedEventV1 {
+  uint32 schema_version = 1;
+  string event_id = 2;
+  string idempotency_key = 3;
+  string sensor_id = 4;
+  string kind = 5;
+  google.protobuf.Timestamp observed_at = 6;
+  string interface_name = 7;
+  uint32 vlan = 8;
+  uint32 ip_version = 9;
+  string transport = 10;
+  Endpoint source = 11;
+  Endpoint destination = 12;
+  uint64 packets = 13;
+  uint64 bytes = 14;
+  uint32 tcp_flags = 15;
+  string direction = 16;
+  string observation_source = 17;
+  repeated Evidence evidence = 18;
+  google.protobuf.Struct metadata = 19;
+  Service service = 20;
+  SensorHealth health = 21;
+}
+
+message Endpoint {
+  string mac = 1;
+  string ip = 2;
+  uint32 port = 3;
+  string hostname = 4;
+}
+
+message Evidence {
+  string id = 1;
+  string source = 2;
+  string summary = 3;
+  double confidence = 4;
+}
+
+message Service {
+  uint32 port = 1;
+  string protocol = 2;
+  string name = 3;
+  string product = 4;
+  string version = 5;
+  string extra_info = 6;
+  uint32 confidence = 7;
+}
+
+message SensorHealth {
+  string capture_state = 1;
+  double packet_rate = 2;
+  uint64 packet_drops = 3;
+  int64 spool_bytes = 4;
+  int64 clock_drift_ms = 5;
+}
+
+message IngestRequest {
+  repeated NormalizedEventV1 events = 1;
+}
+
+message IngestResult {
+  string event_id = 1;
+  bool duplicate = 2;
+  string asset_id = 3;
+  string flow_id = 4;
+  string alert_id = 5;
+  string error_code = 6;
+}
+
+message IngestResponse {
+  repeated IngestResult results = 1;
+}
+
+service SensorIngestionService {
+  rpc Ingest(stream IngestRequest) returns (stream IngestResponse);
+}

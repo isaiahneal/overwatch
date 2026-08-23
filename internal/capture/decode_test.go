@@ -1,0 +1,93 @@
+package capture
+
+import (
+	"bytes"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/gopacket/gopacket"
+	"github.com/gopacket/gopacket/layers"
+	"github.com/gopacket/gopacket/pcapgo"
+	"github.com/isaiahneal/overcast/pkg/contracts"
+)
+
+func TestDecodeTCPMetadataWithoutPayload(t *testing.T) {
+	ethernet := &layers.Ethernet{SrcMAC: []byte{2, 0, 0, 0, 0, 1}, DstMAC: []byte{2, 0, 0, 0, 0, 2}, EthernetType: layers.EthernetTypeIPv4}
+	ipv4 := &layers.IPv4{Version: 4, IHL: 5, TTL: 64, SrcIP: []byte{192, 168, 1, 10}, DstIP: []byte{1, 1, 1, 1}, Protocol: layers.IPProtocolTCP}
+	tcp := &layers.TCP{SrcPort: 51000, DstPort: 443, SYN: true}
+	if err := tcp.SetNetworkLayerForChecksum(ipv4); err != nil {
+		t.Fatal(err)
+	}
+	buffer := gopacket.NewSerializeBuffer()
+	if err := gopacket.SerializeLayers(buffer, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, ethernet, ipv4, tcp, gopacket.Payload([]byte("must-not-be-retained"))); err != nil {
+		t.Fatal(err)
+	}
+	event, ok := Decode(buffer.Bytes(), time.Unix(1, 0), DecodeOptions{SensorID: "sensor", Interface: "en0"})
+	if !ok || event.Transport != "tcp" || event.Direction != "outbound" || event.Bytes != uint64(len(buffer.Bytes())) {
+		t.Fatalf("unexpected event: %+v", event)
+	}
+	if _, exists := event.Metadata["payload"]; exists {
+		t.Fatal("payload retained")
+	}
+}
+
+func TestSyntheticDiscoveryFixture(t *testing.T) {
+	var protocols = map[string]int{}
+	stats, err := ReplayPCAP(filepath.Join("..", "..", "fixtures", "pcaps", "overcast-discovery.pcap"), DecodeOptions{SensorID: "sensor-fixture", Interface: "fixture0", IncludeDNS: true}, func(event contracts.Event) error {
+		protocols[event.Transport]++
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Packets != 8 || stats.Events != 8 || protocols["arp"] != 1 || protocols["tcp"] != 1 || protocols["udp"] < 5 {
+		t.Fatalf("stats=%+v protocols=%v", stats, protocols)
+	}
+}
+
+func BenchmarkSyntheticPCAPReplay(b *testing.B) {
+	path := filepath.Join("..", "..", "fixtures", "pcaps", "overcast-discovery.pcap")
+	b.ReportAllocs()
+	for index := 0; index < b.N; index++ {
+		if _, err := ReplayPCAP(path, DecodeOptions{SensorID: "sensor-benchmark", IncludeDNS: true}, func(contracts.Event) error { return nil }); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestReplayPCAPIsIdempotent(t *testing.T) {
+	ethernet := &layers.Ethernet{SrcMAC: []byte{2, 0, 0, 0, 0, 1}, DstMAC: []byte{2, 0, 0, 0, 0, 2}, EthernetType: layers.EthernetTypeARP}
+	arp := &layers.ARP{AddrType: layers.LinkTypeEthernet, Protocol: layers.EthernetTypeIPv4, HwAddressSize: 6, ProtAddressSize: 4, Operation: 1, SourceHwAddress: ethernet.SrcMAC, SourceProtAddress: []byte{192, 168, 1, 10}, DstHwAddress: ethernet.DstMAC, DstProtAddress: []byte{192, 168, 1, 1}}
+	packet := gopacket.NewSerializeBuffer()
+	if err := gopacket.SerializeLayers(packet, gopacket.SerializeOptions{FixLengths: true}, ethernet, arp); err != nil {
+		t.Fatal(err)
+	}
+	var pcap bytes.Buffer
+	writer := pcapgo.NewWriter(&pcap)
+	if err := writer.WriteFileHeader(65535, layers.LinkTypeEthernet); err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Unix(10, 0)
+	if err := writer.WritePacket(gopacket.CaptureInfo{Timestamp: stamp, CaptureLength: len(packet.Bytes()), Length: len(packet.Bytes())}, packet.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := pcapgo.NewReader(bytes.NewReader(pcap.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, info, err := reader.ReadPacketData()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, ok := Decode(data, info.Timestamp, DecodeOptions{SensorID: "sensor"})
+	second, ok2 := Decode(data, info.Timestamp, DecodeOptions{SensorID: "sensor"})
+	if !ok || !ok2 || first.IdempotencyKey != second.IdempotencyKey || first.Transport != "arp" {
+		t.Fatalf("replay not deterministic: first=%+v second=%+v", first, second)
+	}
+}
+
+func FuzzDecode(f *testing.F) {
+	f.Add([]byte{0, 1, 2, 3})
+	f.Fuzz(func(t *testing.T, data []byte) { _, _ = Decode(data, time.Unix(1, 0), DecodeOptions{SensorID: "fuzz"}) })
+}

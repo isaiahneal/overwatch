@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<nmaprun scanner="nmap" version="7.991" args="deterministic fixture">
+  <host>
+    <status state="up"/>
+    <address addr="192.168.50.20" addrtype="ipv4"/>
+    <hostnames><hostname name="studio-server.local" type="PTR"/></hostnames>
+    <ports>
+      <port protocol="tcp" portid="22"><state state="open"/><service name="ssh" product="OpenSSH" version="9.9" conf="10"/></port>
+      <port protocol="tcp" portid="443"><state state="open"/><service name="https" product="Caddy" version="2.10" conf="9"/></port>
+    </ports>
+  </host>
+  <runstats><finished summary="1 host up"/></runstats>
+</nmaprun>

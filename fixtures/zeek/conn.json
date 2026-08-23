@@ -1,0 +1,1 @@
+{"ts":1787500800.125,"uid":"COvercastFixture1","id.orig_h":"192.168.50.10","id.orig_p":53124,"id.resp_h":"1.1.1.1","id.resp_p":53,"proto":"udp","duration":0.018,"orig_bytes":54,"resp_bytes":142,"orig_pkts":1,"resp_pkts":1,"community_id":"1:OvercastFixtureFlow","future_field":{"tolerated":true}}

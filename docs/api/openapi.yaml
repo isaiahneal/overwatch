@@ -1,0 +1,104 @@
+openapi: 3.1.0
+info:
+  title: Overcast API
+  version: 1.0.0-alpha.1
+  description: Local-first network asset intelligence and observability API.
+servers:
+  - url: http://127.0.0.1:7842/api/v1
+paths:
+  /version:
+    get:
+      operationId: getVersion
+      responses:
+        "200": {description: Build metadata}
+  /summary:
+    get:
+      operationId: getSummary
+      responses:
+        "200": {description: Evidence-linked operator summary}
+  /assets:
+    get:
+      operationId: listAssets
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, maximum: 200}}
+        - {name: cursor, in: query, schema: {type: string}}
+        - {name: q, in: query, schema: {type: string}}
+      responses:
+        "200": {description: Cursor-paginated asset inventory}
+  /assets/{id}:
+    get:
+      operationId: getAsset
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {description: Asset identity and evidence detail}
+        "404": {description: Asset not found}
+  /assets/{id}/merge:
+    post:
+      operationId: mergeAssetIdentity
+      description: Reversibly merge a source identity into a target root asset with audit history.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {description: Recorded reversible identity action}
+        "409": {description: Merge precondition failed}
+  /assets/{id}/split:
+    post:
+      operationId: splitAssetIdentity
+      description: Restore a previously merged source identity as a root asset with audit history.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {description: Recorded reversible identity action}
+        "409": {description: Asset is not currently merged}
+  /flows:
+    get:
+      operationId: listFlows
+      responses:
+        "200": {description: Cursor-paginated bidirectional flows}
+  /alerts:
+    get:
+      operationId: listAlerts
+      responses:
+        "200": {description: Explainable alerts}
+  /alerts/{id}/{action}:
+    post:
+      operationId: updateAlert
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: action, in: path, required: true, schema: {type: string, enum: [acknowledge, resolve, suppress, reopen]}}
+      responses:
+        "200": {description: Updated alert}
+  /scans:
+    get:
+      operationId: listScans
+      responses:
+        "200": {description: Scan history}
+    post:
+      operationId: scheduleScan
+      responses:
+        "202": {description: Scope-validated scan accepted}
+        "400": {description: Scope or profile rejected}
+  /events:
+    post:
+      operationId: ingestEvent
+      security: [{sensorBearer: []}]
+      responses:
+        "202": {description: Validated event ingested idempotently}
+        "401": {description: Sensor authentication failed}
+        "422": {description: Event quarantined}
+  /events/stream:
+    get:
+      operationId: streamEvents
+      responses:
+        "200": {description: Server-sent live update stream}
+  /sensors:
+    get:
+      operationId: listSensors
+      responses:
+        "200": {description: Sensor health and compatibility state}
+components:
+  securitySchemes:
+    sensorBearer:
+      type: http
+      scheme: bearer

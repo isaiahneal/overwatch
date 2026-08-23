@@ -1,0 +1,344 @@
+package postgres
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/isaiahneal/overcast/internal/ids"
+	"github.com/isaiahneal/overcast/internal/storage"
+	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/jackc/pgx/v5"
+)
+
+func (s *Store) Summary(ctx context.Context) (contracts.Summary, error) {
+	var summary contracts.Summary
+	err := s.pool.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM assets WHERE merged_into_asset_id IS NULL AND last_seen >= now()-interval '24 hours'),
+		(SELECT count(*) FROM assets WHERE first_seen >= now()-interval '24 hours'),
+		(SELECT count(*) FROM alerts WHERE status IN ('open','acknowledged')),
+		(SELECT count(*) FROM alerts a JOIN detections d ON d.id=a.detection_id WHERE a.status IN ('open','acknowledged') AND d.severity='critical'),
+		(SELECT count(*) FROM scan_runs WHERE started_at >= now()-interval '24 hours'),
+		COALESCE((SELECT sum(packet_drops) FROM sensors),0), now()`).Scan(&summary.ActiveAssets, &summary.NewAssets, &summary.OpenAlerts, &summary.CriticalAlerts, &summary.RecentScans, &summary.SensorPacketDrops, &summary.GeneratedAt)
+	if err != nil {
+		return summary, fmt.Errorf("query summary: %w", err)
+	}
+	return summary, nil
+}
+
+func (s *Store) ListAssets(ctx context.Context, options storage.ListOptions) (contracts.Page[contracts.Asset], error) {
+	limit := normalizedLimit(options.Limit)
+	cursorTime, cursorID, err := decodeCursor(options.Cursor)
+	if err != nil {
+		return contracts.Page[contracts.Asset]{}, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT a.id,a.display_name,a.device_type,COALESCE(a.vendor,''),a.identity_confidence,a.confidence_reason,a.first_seen,a.last_seen,a.tags,
+		ARRAY(SELECT DISTINCT m.address::text FROM mac_addresses m WHERE m.asset_id IN (SELECT child.id FROM assets child WHERE child.id=a.id OR child.merged_into_asset_id=a.id) ORDER BY m.address::text),
+		ARRAY(SELECT DISTINCT i.address::text FROM ip_address_observations i WHERE i.asset_id IN (SELECT child.id FROM assets child WHERE child.id=a.id OR child.merged_into_asset_id=a.id) AND i.current ORDER BY i.address::text),
+		ARRAY(SELECT DISTINCT h.name FROM hostnames h WHERE h.asset_id IN (SELECT child.id FROM assets child WHERE child.id=a.id OR child.merged_into_asset_id=a.id) ORDER BY h.name)
+		FROM assets a WHERE a.merged_into_asset_id IS NULL
+		AND ($1='' OR a.display_name ILIKE '%%'||$1||'%%' OR EXISTS(SELECT 1 FROM ip_address_observations i WHERE i.asset_id=a.id AND i.address::text ILIKE '%%'||$1||'%%'))
+		AND ($2::timestamptz IS NULL OR (a.last_seen,a.id)<($2,$3))
+		ORDER BY a.last_seen DESC,a.id DESC LIMIT $4`, options.Query, cursorTime, cursorID, limit+1)
+	if err != nil {
+		return contracts.Page[contracts.Asset]{}, fmt.Errorf("list assets: %w", err)
+	}
+	defer rows.Close()
+	page := contracts.Page[contracts.Asset]{Items: []contracts.Asset{}}
+	for rows.Next() {
+		var asset contracts.Asset
+		if err := rows.Scan(&asset.ID, &asset.DisplayName, &asset.DeviceType, &asset.Vendor, &asset.IdentityConfidence, &asset.ConfidenceReason, &asset.FirstSeen, &asset.LastSeen, &asset.Tags, &asset.MACs, &asset.IPs, &asset.Hostnames); err != nil {
+			return page, fmt.Errorf("scan asset: %w", err)
+		}
+		asset.Services = []contracts.Service{}
+		page.Items = append(page.Items, asset)
+	}
+	if err := rows.Err(); err != nil {
+		return page, fmt.Errorf("iterate assets: %w", err)
+	}
+	rows.Close()
+	if len(page.Items) > limit {
+		last := page.Items[limit-1]
+		page.NextCursor = encodeCursor(last.LastSeen, last.ID)
+		page.Items = page.Items[:limit]
+	}
+	if err := s.hydrateAssetServices(ctx, page.Items); err != nil {
+		return page, err
+	}
+	return page, nil
+}
+
+func (s *Store) hydrateAssetServices(ctx context.Context, assets []contracts.Asset) error {
+	if len(assets) == 0 {
+		return nil
+	}
+	assetIDs := make([]string, len(assets))
+	assetIndex := make(map[string]int, len(assets))
+	for index := range assets {
+		assetIDs[index] = assets[index].ID
+		assetIndex[assets[index].ID] = index
+		assets[index].Services = []contracts.Service{}
+	}
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT ON (parent.id,s.protocol,s.port)
+		parent.id,s.port,s.protocol,s.name,s.product,s.version,s.extra_info,s.confidence
+		FROM assets parent
+		JOIN assets child ON child.id=parent.id OR child.merged_into_asset_id=parent.id
+		JOIN services s ON s.asset_id=child.id AND s.active
+		WHERE parent.id=ANY($1::text[])
+		ORDER BY parent.id,s.protocol,s.port,s.last_seen DESC`, assetIDs)
+	if err != nil {
+		return fmt.Errorf("list asset services: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var assetID string
+		var service contracts.Service
+		if err := rows.Scan(&assetID, &service.Port, &service.Protocol, &service.Name, &service.Product, &service.Version, &service.ExtraInfo, &service.Confidence); err != nil {
+			return fmt.Errorf("scan asset service: %w", err)
+		}
+		if index, exists := assetIndex[assetID]; exists {
+			assets[index].Services = append(assets[index].Services, service)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate asset services: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) GetAsset(ctx context.Context, assetID string) (contracts.Asset, error) {
+	var asset contracts.Asset
+	err := s.pool.QueryRow(ctx, `SELECT a.id,a.display_name,a.device_type,COALESCE(a.vendor,''),a.identity_confidence,a.confidence_reason,a.first_seen,a.last_seen,a.tags,
+		ARRAY(SELECT DISTINCT m.address::text FROM mac_addresses m WHERE m.asset_id IN (SELECT child.id FROM assets child WHERE child.id=a.id OR child.merged_into_asset_id=a.id) ORDER BY m.address::text),
+		ARRAY(SELECT DISTINCT i.address::text FROM ip_address_observations i WHERE i.asset_id IN (SELECT child.id FROM assets child WHERE child.id=a.id OR child.merged_into_asset_id=a.id) AND i.current ORDER BY i.address::text),
+		ARRAY(SELECT DISTINCT h.name FROM hostnames h WHERE h.asset_id IN (SELECT child.id FROM assets child WHERE child.id=a.id OR child.merged_into_asset_id=a.id) ORDER BY h.name)
+		FROM assets a WHERE a.id=$1 AND a.merged_into_asset_id IS NULL`, assetID).Scan(&asset.ID, &asset.DisplayName, &asset.DeviceType, &asset.Vendor, &asset.IdentityConfidence, &asset.ConfidenceReason, &asset.FirstSeen, &asset.LastSeen, &asset.Tags, &asset.MACs, &asset.IPs, &asset.Hostnames)
+	if err == pgx.ErrNoRows {
+		return asset, storage.ErrNotFound
+	}
+	if err != nil {
+		return asset, fmt.Errorf("get asset: %w", err)
+	}
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT ON (protocol,port) port,protocol,name,product,version,extra_info,confidence FROM services WHERE asset_id IN (SELECT child.id FROM assets child WHERE child.id=$1 OR child.merged_into_asset_id=$1) AND active ORDER BY protocol,port,last_seen DESC`, assetID)
+	if err != nil {
+		return asset, fmt.Errorf("list asset services: %w", err)
+	}
+	defer rows.Close()
+	asset.Services = []contracts.Service{}
+	for rows.Next() {
+		var service contracts.Service
+		if err := rows.Scan(&service.Port, &service.Protocol, &service.Name, &service.Product, &service.Version, &service.ExtraInfo, &service.Confidence); err != nil {
+			return asset, fmt.Errorf("scan asset service: %w", err)
+		}
+		asset.Services = append(asset.Services, service)
+	}
+	return asset, rows.Err()
+}
+
+func (s *Store) ListFlows(ctx context.Context, options storage.ListOptions) (contracts.Page[contracts.Flow], error) {
+	limit := normalizedLimit(options.Limit)
+	cursorTime, cursorID, err := decodeCursor(options.Cursor)
+	if err != nil {
+		return contracts.Page[contracts.Flow]{}, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id,sensor_id,protocol,source_ip::text,source_port,destination_ip::text,destination_port,packets_forward,packets_reverse,bytes_forward,bytes_reverse,first_seen,last_seen,direction FROM flows WHERE ($1::timestamptz IS NULL OR (last_seen,id)<($1,$2)) ORDER BY last_seen DESC,id DESC LIMIT $3`, cursorTime, cursorID, limit+1)
+	if err != nil {
+		return contracts.Page[contracts.Flow]{}, fmt.Errorf("list flows: %w", err)
+	}
+	defer rows.Close()
+	page := contracts.Page[contracts.Flow]{Items: []contracts.Flow{}}
+	for rows.Next() {
+		var flow contracts.Flow
+		if err := rows.Scan(&flow.ID, &flow.SensorID, &flow.Protocol, &flow.SourceIP, &flow.SourcePort, &flow.DestinationIP, &flow.DestinationPort, &flow.PacketsForward, &flow.PacketsReverse, &flow.BytesForward, &flow.BytesReverse, &flow.FirstSeen, &flow.LastSeen, &flow.Direction); err != nil {
+			return page, fmt.Errorf("scan flow: %w", err)
+		}
+		page.Items = append(page.Items, flow)
+	}
+	if len(page.Items) > limit {
+		last := page.Items[limit-1]
+		page.NextCursor = encodeCursor(last.LastSeen, last.ID)
+		page.Items = page.Items[:limit]
+	}
+	return page, rows.Err()
+}
+
+func (s *Store) ListAlerts(ctx context.Context, options storage.ListOptions) (contracts.Page[contracts.Alert], error) {
+	limit := normalizedLimit(options.Limit)
+	status := options.Status
+	rows, err := s.pool.Query(ctx, `SELECT a.id,d.rule_id,d.title,d.severity,d.confidence,a.status,COALESCE(d.asset_id,''),d.why,d.recommendation,d.evidence,d.first_occurrence,d.last_occurrence,d.occurrence_count FROM alerts a JOIN detections d ON d.id=a.detection_id WHERE ($1='' OR a.status=$1) ORDER BY d.last_occurrence DESC,a.id DESC LIMIT $2`, status, limit)
+	if err != nil {
+		return contracts.Page[contracts.Alert]{}, fmt.Errorf("list alerts: %w", err)
+	}
+	defer rows.Close()
+	page := contracts.Page[contracts.Alert]{Items: []contracts.Alert{}}
+	for rows.Next() {
+		var alert contracts.Alert
+		var evidence []byte
+		if err := rows.Scan(&alert.ID, &alert.RuleID, &alert.Title, &alert.Severity, &alert.Confidence, &alert.Status, &alert.AssetID, &alert.Why, &alert.Recommendation, &evidence, &alert.FirstOccurrence, &alert.LastOccurrence, &alert.OccurrenceCount); err != nil {
+			return page, fmt.Errorf("scan alert: %w", err)
+		}
+		if err := json.Unmarshal(evidence, &alert.Evidence); err != nil {
+			return page, fmt.Errorf("decode alert evidence: %w", err)
+		}
+		page.Items = append(page.Items, alert)
+	}
+	return page, rows.Err()
+}
+
+func (s *Store) UpdateAlert(ctx context.Context, alertID, status, actor, reason string) (contracts.Alert, error) {
+	if status != "acknowledged" && status != "resolved" && status != "suppressed" && status != "open" {
+		return contracts.Alert{}, fmt.Errorf("invalid alert status %q", status)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return contracts.Alert{}, fmt.Errorf("begin alert update: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	var from string
+	if err := tx.QueryRow(ctx, `SELECT status FROM alerts WHERE id=$1 FOR UPDATE`, alertID).Scan(&from); err == pgx.ErrNoRows {
+		return contracts.Alert{}, storage.ErrNotFound
+	} else if err != nil {
+		return contracts.Alert{}, fmt.Errorf("lock alert: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE alerts SET status=$2,suppression_reason=CASE WHEN $2='suppressed' THEN $3 ELSE suppression_reason END,version=version+1,updated_at=now() WHERE id=$1`, alertID, status, reason); err != nil {
+		return contracts.Alert{}, fmt.Errorf("update alert: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO alert_state_transitions(id,alert_id,from_status,to_status,actor,reason) VALUES($1,$2,$3,$4,$5,$6)`, ids.New(), alertID, from, status, actor, nullString(reason)); err != nil {
+		return contracts.Alert{}, fmt.Errorf("audit alert transition: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return contracts.Alert{}, fmt.Errorf("commit alert update: %w", err)
+	}
+	page, err := s.ListAlerts(ctx, storage.ListOptions{Limit: 200})
+	if err != nil {
+		return contracts.Alert{}, err
+	}
+	for _, alert := range page.Items {
+		if alert.ID == alertID {
+			return alert, nil
+		}
+	}
+	return contracts.Alert{}, storage.ErrNotFound
+}
+
+func (s *Store) ListScans(ctx context.Context, options storage.ListOptions) (contracts.Page[contracts.ScanRun], error) {
+	limit := normalizedLimit(options.Limit)
+	rows, err := s.pool.Query(ctx, `SELECT id,sensor_id,initiator,profile,authorized_scope::text,status,started_at,finished_at,target_count,batch_count,discovered_assets,warnings,errors,effective_options FROM scan_runs ORDER BY started_at DESC,id DESC LIMIT $1`, limit)
+	if err != nil {
+		return contracts.Page[contracts.ScanRun]{}, fmt.Errorf("list scans: %w", err)
+	}
+	defer rows.Close()
+	page := contracts.Page[contracts.ScanRun]{Items: []contracts.ScanRun{}}
+	for rows.Next() {
+		var scan contracts.ScanRun
+		var warnings, errorsJSON, optionsJSON []byte
+		if err := rows.Scan(&scan.ID, &scan.SensorID, &scan.Initiator, &scan.Profile, &scan.AuthorizedScope, &scan.Status, &scan.StartedAt, &scan.FinishedAt, &scan.TargetCount, &scan.BatchCount, &scan.Discovered, &warnings, &errorsJSON, &optionsJSON); err != nil {
+			return page, fmt.Errorf("scan scan run: %w", err)
+		}
+		_ = json.Unmarshal(warnings, &scan.Warnings)
+		_ = json.Unmarshal(errorsJSON, &scan.Errors)
+		_ = json.Unmarshal(optionsJSON, &scan.EffectiveOptions)
+		page.Items = append(page.Items, scan)
+	}
+	return page, rows.Err()
+}
+
+func (s *Store) ListSensors(ctx context.Context) ([]contracts.Sensor, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id,name,version,host,capture_state,last_heartbeat,packet_rate,packet_drops,spool_bytes,clock_drift_ms FROM sensors ORDER BY COALESCE(last_heartbeat,created_at) DESC,id`)
+	if err != nil {
+		return nil, fmt.Errorf("list sensors: %w", err)
+	}
+	defer rows.Close()
+	sensors := []contracts.Sensor{}
+	for rows.Next() {
+		var sensor contracts.Sensor
+		if err := rows.Scan(&sensor.ID, &sensor.Name, &sensor.Version, &sensor.Host, &sensor.CaptureState, &sensor.LastHeartbeat, &sensor.PacketRate, &sensor.PacketDrops, &sensor.SpoolBytes, &sensor.ClockDriftMS); err != nil {
+			return nil, fmt.Errorf("scan sensor: %w", err)
+		}
+		sensors = append(sensors, sensor)
+	}
+	return sensors, rows.Err()
+}
+
+func (s *Store) CreateScan(ctx context.Context, scan contracts.ScanRun) error {
+	options, _ := json.Marshal(scan.EffectiveOptions)
+	targets, _ := json.Marshal(scan.ActualTargets)
+	exclusions, _ := json.Marshal(scan.Exclusions)
+	if _, err := s.pool.Exec(ctx, `INSERT INTO sensors(id,name,last_heartbeat,updated_at) VALUES($1,$1,now(),now()) ON CONFLICT(id) DO NOTHING`, scan.SensorID); err != nil {
+		return fmt.Errorf("ensure scan sensor: %w", err)
+	}
+	_, err := s.pool.Exec(ctx, `INSERT INTO scan_runs(id,sensor_id,initiator,profile,authorized_scope,actual_targets,exclusions,status,started_at,target_count,batch_count,discovered_assets,warnings,errors,effective_options,nmap_version) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'[]','[]',$13,$14)`, scan.ID, scan.SensorID, scan.Initiator, scan.Profile, scan.AuthorizedScope, targets, exclusions, scan.Status, scan.StartedAt, scan.TargetCount, scan.BatchCount, scan.Discovered, options, nullString(scan.ScannerVersion))
+	if err != nil {
+		return fmt.Errorf("create scan: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) RecordScanBatch(ctx context.Context, batch contracts.ScanBatch) error {
+	targets, _ := json.Marshal(batch.Targets)
+	warnings, _ := json.Marshal(batch.Warnings)
+	_, err := s.pool.Exec(ctx, `INSERT INTO scan_batches(id,scan_id,batch_number,targets,status,exit_status,stderr,runtime_ms,warnings,started_at,finished_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, batch.ID, batch.ScanID, batch.Number, targets, batch.Status, batch.ExitStatus, batch.Error, batch.Runtime.Milliseconds(), warnings, batch.StartedAt, batch.FinishedAt)
+	if err != nil {
+		return fmt.Errorf("record scan batch: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) RecordScanFinding(ctx context.Context, finding contracts.ScanFinding) error {
+	details, _ := json.Marshal(finding.Details)
+	_, err := s.pool.Exec(ctx, `INSERT INTO scan_findings(id,scan_id,batch_id,asset_id,finding_type,address,details,observed_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, finding.ID, finding.ScanID, finding.BatchID, nullString(finding.AssetID), finding.Type, nullString(finding.Address), details, finding.ObservedAt)
+	if err != nil {
+		return fmt.Errorf("record scan finding: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) UpdateScan(ctx context.Context, scan contracts.ScanRun) error {
+	warnings, _ := json.Marshal(scan.Warnings)
+	errorsJSON, _ := json.Marshal(scan.Errors)
+	options, _ := json.Marshal(scan.EffectiveOptions)
+	command, err := s.pool.Exec(ctx, `UPDATE scan_runs SET status=$2,finished_at=$3,target_count=$4,batch_count=$5,discovered_assets=$6,warnings=$7,errors=$8,effective_options=$9 WHERE id=$1`, scan.ID, scan.Status, scan.FinishedAt, scan.TargetCount, scan.BatchCount, scan.Discovered, warnings, errorsJSON, options)
+	if err != nil {
+		return fmt.Errorf("update scan: %w", err)
+	}
+	if command.RowsAffected() == 0 {
+		return storage.ErrNotFound
+	}
+	return nil
+}
+
+func normalizedLimit(limit int) int {
+	if limit < 1 {
+		return 50
+	}
+	if limit > 200 {
+		return 200
+	}
+	return limit
+}
+
+func encodeCursor(timestamp time.Time, id string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(timestamp.UTC().Format(time.RFC3339Nano) + "|" + id))
+}
+
+func decodeCursor(cursor string) (any, string, error) {
+	if cursor == "" {
+		return nil, "", nil
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil {
+		return nil, "", fmt.Errorf("invalid cursor")
+	}
+	stamp, id, ok := strings.Cut(string(decoded), "|")
+	if !ok || id == "" {
+		return nil, "", fmt.Errorf("invalid cursor")
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, stamp)
+	if err != nil {
+		return nil, "", fmt.Errorf("invalid cursor")
+	}
+	return parsed, id, nil
+}

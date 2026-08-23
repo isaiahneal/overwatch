@@ -1,0 +1,132 @@
+package command
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"runtime"
+	"syscall"
+	"time"
+
+	"github.com/isaiahneal/overcast/internal/capture"
+	"github.com/isaiahneal/overcast/internal/config"
+	"github.com/isaiahneal/overcast/internal/discovery"
+	"github.com/isaiahneal/overcast/internal/scanner"
+	"github.com/isaiahneal/overcast/internal/spool"
+	"github.com/isaiahneal/overcast/internal/storage/postgres"
+)
+
+type doctorCheck struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Detail string `json:"detail"`
+}
+
+type doctorReport struct {
+	OK     bool          `json:"ok"`
+	Checks []doctorCheck `json:"checks"`
+}
+
+func runDoctor(parent context.Context, environment Environment, cfg config.Config, jsonOutput bool) int {
+	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
+	defer cancel()
+	report := doctorReport{OK: true}
+	add := func(name, status, detail string) {
+		report.Checks = append(report.Checks, doctorCheck{Name: name, Status: status, Detail: detail})
+		if status == "fail" {
+			report.OK = false
+		}
+	}
+	add("platform", "pass", runtime.GOOS+"/"+runtime.GOARCH)
+	add("configuration", "pass", "version 1; secrets redacted")
+	capability := capture.Capabilities()
+	status := "warn"
+	if capability.Available {
+		status = "pass"
+	}
+	add("capture", status, fmt.Sprintf("backend=%s interfaces=%d; %s", capability.Backend, len(capability.Interfaces), capability.Diagnostic))
+	validator, _ := discovery.NewScopeValidator(cfg.AuthorizedScopes, 4096)
+	nmapRunner := scanner.Runner{Executable: "nmap", Scope: validator}
+	if nmapVersion, err := nmapRunner.Version(ctx); err != nil {
+		add("nmap", "warn", err.Error())
+	} else {
+		add("nmap", "pass", nmapVersion)
+	}
+	if store, err := postgres.Open(ctx, cfg.Database); err != nil {
+		add("database", "fail", err.Error())
+	} else {
+		var databaseVersion string
+		var databaseTime time.Time
+		if err := store.Pool().QueryRow(ctx, `SELECT current_setting('server_version'), now()`).Scan(&databaseVersion, &databaseTime); err != nil {
+			add("database", "fail", err.Error())
+		} else {
+			add("database", "pass", "PostgreSQL "+databaseVersion+" connected")
+			skew := time.Since(databaseTime).Abs()
+			skewStatus := "pass"
+			if skew > 2*time.Second {
+				skewStatus = "warn"
+			}
+			add("clock_skew", skewStatus, fmt.Sprintf("database differs by %s", skew.Round(time.Millisecond)))
+		}
+		if migrationStatus, err := postgres.Status(ctx, store.Pool()); err != nil {
+			add("migrations", "fail", err.Error())
+		} else if len(migrationStatus.Pending) > 0 {
+			add("migrations", "warn", fmt.Sprintf("%d pending", len(migrationStatus.Pending)))
+		} else {
+			add("migrations", "pass", fmt.Sprintf("current=%d", migrationStatus.Current))
+		}
+		store.Close()
+	}
+	healthContext, healthCancel := context.WithTimeout(ctx, time.Second)
+	defer healthCancel()
+	healthRequest, _ := http.NewRequestWithContext(healthContext, http.MethodGet, cfg.Sensor.ControlPlaneURL+"/healthz", nil)
+	if response, err := http.DefaultClient.Do(healthRequest); err != nil {
+		add("sensor_transport", "warn", "control plane is not reachable; expected when it is stopped")
+	} else {
+		_ = response.Body.Close()
+		if response.StatusCode == http.StatusOK {
+			add("sensor_transport", "pass", "control plane health endpoint reachable")
+		} else {
+			add("sensor_transport", "warn", response.Status)
+		}
+	}
+	listener, err := net.Listen("tcp", cfg.Server.ListenAddress)
+	if err != nil {
+		add("control_plane_port", "warn", "address is already in use; this is expected if Overcast is running")
+	} else {
+		_ = listener.Close()
+		add("control_plane_port", "pass", "available at "+cfg.Server.ListenAddress)
+	}
+	if stats, err := spool.Inspect(cfg.Sensor.SpoolDirectory, cfg.Sensor.SpoolMaxBytes); err != nil {
+		add("spool", "fail", err.Error())
+	} else {
+		add("spool", "pass", fmt.Sprintf("events=%d bytes=%d/%d quarantined=%d", stats.Events, stats.Bytes, stats.MaxBytes, stats.Quarantined))
+	}
+	var filesystem syscall.Statfs_t
+	if err := syscall.Statfs(".", &filesystem); err != nil {
+		add("disk", "warn", err.Error())
+	} else {
+		available := filesystem.Bavail * uint64(filesystem.Bsize)
+		diskStatus := "pass"
+		if available < uint64(cfg.Sensor.SpoolMaxBytes*2) {
+			diskStatus = "warn"
+		}
+		add("disk", diskStatus, fmt.Sprintf("%d MiB available", available>>20))
+	}
+	if hostname, err := os.Hostname(); err == nil {
+		add("host", "pass", hostname)
+	}
+	if jsonOutput {
+		writePrettyJSON(environment.Stdout, report)
+	} else {
+		for _, check := range report.Checks {
+			fmt.Fprintf(environment.Stdout, "%-7s %-20s %s\n", check.Status, check.Name, check.Detail)
+		}
+	}
+	if !report.OK {
+		return ExitUnavailable
+	}
+	return ExitOK
+}
