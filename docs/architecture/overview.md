@@ -93,7 +93,7 @@ decode metadata, emit a versioned event, report a real diagnostic on failure.
 The default build is fixture-only so it cannot imply capture success without
 libpcap. Build live capture with `-tags libpcap` after installing headers.
 
-Supported decoding in alpha.1:
+Supported decoding in this release:
 
 - Ethernet/VLAN, IPv4/IPv6, TCP/UDP counters and TCP flags.
 - ARP and IPv6 Neighbor Solicitation/Advertisement.

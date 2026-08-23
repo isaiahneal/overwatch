@@ -1,10 +1,10 @@
-# Known limitations — 1.0.0-alpha.1
+# Known limitations — 1.1.0
 
 These are release boundaries, not hidden production claims.
 
 1. Remote sensor mTLS, certificate enrollment/rotation, and Unix-domain socket
    transport are not operational. The v1 protobuf defines the future boundary;
-   local HTTP/JSON bearer transport is the implemented alpha path.
+   local HTTP/JSON bearer transport is the implemented path.
 2. Linux uses the generic libpcap build tag. Native AF_PACKET/eBPF, fanout, and
    hardware performance/packet-drop acceptance are not complete.
 3. The rebuild environment did not validate a physical interface, root/capability
@@ -22,13 +22,14 @@ These are release boundaries, not hidden production claims.
 7. Manual merge/split is reversible and audited through API/CLI, but candidate
    scoring, a UI merge workbench, arbitrary observation reassignment, vendor/OUI
    enrichment, and full classification are incomplete.
-8. Asset detail focuses on identity evidence, current addresses, services, and
-   presence. Full DNS/peer/timeline/scan-history/note/tag editing views are
-   incomplete.
-9. The Network Field is evidence-backed, directional, protocol-filterable, and
-   accessible. Very-large-graph sampling controls and active internet-hop route
-   probes remain. GeoIP is approximate and can show registration locations for
-   VPN, CDN, mobile, or anycast endpoints.
+8. Asset detail focuses on retained identity evidence, current addresses,
+   services, and presence. Alias editing and full DNS/peer/scan-history/note/tag
+   workflows are incomplete.
+9. The Network Field is evidence-backed, directional, independently filterable,
+   graph/list accessible, and deliberately samples the top ranked conversations
+   in graph view. Operator-authored layouts, very-large-graph clustering, and
+   active internet-hop route probes remain. GeoIP is approximate and can show
+   registration locations for VPN, CDN, mobile, or anycast endpoints.
 10. Arbitrary time-range deletion, per-asset erasure preview, external-IP
     anonymization, notifications, and provider-neutral AI execution are absent.
 11. OpenAPI is checked in and served but client/server code generation and a

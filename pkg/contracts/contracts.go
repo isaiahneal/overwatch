@@ -69,20 +69,22 @@ type Event struct {
 }
 
 type Asset struct {
-	ID                 string    `json:"id"`
-	DisplayName        string    `json:"display_name"`
-	DeviceType         string    `json:"device_type"`
-	ThisDevice         bool      `json:"this_device"`
-	Vendor             string    `json:"vendor,omitempty"`
-	IdentityConfidence float64   `json:"identity_confidence"`
-	ConfidenceReason   string    `json:"confidence_reason"`
-	FirstSeen          time.Time `json:"first_seen"`
-	LastSeen           time.Time `json:"last_seen"`
-	MACs               []string  `json:"macs"`
-	IPs                []string  `json:"ips"`
-	Hostnames          []string  `json:"hostnames"`
-	Services           []Service `json:"services"`
-	Tags               []string  `json:"tags"`
+	ID                 string     `json:"id"`
+	DisplayName        string     `json:"display_name"`
+	UserLabel          string     `json:"user_label,omitempty"`
+	DeviceType         string     `json:"device_type"`
+	ThisDevice         bool       `json:"this_device"`
+	Vendor             string     `json:"vendor,omitempty"`
+	IdentityConfidence float64    `json:"identity_confidence"`
+	ConfidenceReason   string     `json:"confidence_reason"`
+	IdentityEvidence   []Evidence `json:"identity_evidence"`
+	FirstSeen          time.Time  `json:"first_seen"`
+	LastSeen           time.Time  `json:"last_seen"`
+	MACs               []string   `json:"macs"`
+	IPs                []string   `json:"ips"`
+	Hostnames          []string   `json:"hostnames"`
+	Services           []Service  `json:"services"`
+	Tags               []string   `json:"tags"`
 }
 
 type IdentityAction struct {

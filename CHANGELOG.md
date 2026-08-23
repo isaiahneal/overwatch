@@ -2,6 +2,16 @@
 
 All notable changes to Overcast are documented here.
 
+## 1.1.0 — Operational Clarity Pass — 2026-08-23
+
+- Rebuilt Asset Inventory as a dense, virtualized investigation surface with factual summaries, deterministic search/filter/sort controls, active-filter chips, semantic columns, copyable addresses, exact recency, and keyboard-selectable rows.
+- Added a real asset inspector with identity-confidence evidence, precise service and presence states, complete addresses, and a working route into related Network Field conversations.
+- Reworked Network Field into separate scope and protocol dimensions with time, direction, ranking, top-N, search, live-view, and graph/list controls backed by one shared filter model.
+- Added stable semantic graph lanes, aggregated local asset nodes, explicit multicast/broadcast treatment, directional volume-ranked edges, a legend, and accessible node/conversation inspectors without implying unobserved routes.
+- Exposed the complete matching conversation set through a sortable list and connected asset and network investigation through restorable hash-route query state.
+- Consolidated semantic graphite UI tokens, removed decorative motion from traffic edges, added reduced-motion behavior and keyboard focus states, and raised shared metadata contrast to WCAG AA.
+- Expanded unit, PostgreSQL integration, desktop/mobile Playwright, accessibility, responsive-width, and visual evidence coverage.
+
 ## 1.0.0-alpha.1 — Overcast — 2026-08-23
 
 - Breaking Go-first foundation replacing the unrecoverable 0.3.1 editable Python prototype.

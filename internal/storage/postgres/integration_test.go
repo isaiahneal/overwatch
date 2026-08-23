@@ -72,12 +72,18 @@ func TestMigrationAndIdempotentVerticalSlice(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get asset: %v", err)
 	}
-	if len(asset.Services) != 1 || !strings.Contains(asset.ConfidenceReason, "link-layer") {
+	if len(asset.Services) != 1 || len(asset.IdentityEvidence) != 1 || !strings.Contains(asset.ConfidenceReason, "link-layer") {
 		t.Fatalf("unexpected asset: %+v", asset)
 	}
 	listedAssets, err := store.ListAssets(ctx, structToListOptions(10))
 	if err != nil || len(listedAssets.Items) != 1 || len(listedAssets.Items[0].Services) != 1 {
 		t.Fatalf("asset list omitted service enrichment: %+v err=%v", listedAssets, err)
+	}
+	for _, query := range []string{"OpenSSH", "02:00:00:00:00:10", "overcast-laptop.local", "laptop"} {
+		matching, queryErr := store.ListAssets(ctx, storage.ListOptions{Limit: 10, Query: query})
+		if queryErr != nil || len(matching.Items) != 1 || matching.Items[0].ID != first.AssetID {
+			t.Fatalf("asset search %q result=%+v err=%v", query, matching, queryErr)
+		}
 	}
 	flows, err := store.ListFlows(ctx, structToListOptions(10))
 	if err != nil || len(flows.Items) != 1 || flows.Items[0].PacketsForward+flows.Items[0].PacketsReverse != 2 {

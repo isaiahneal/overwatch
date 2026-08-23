@@ -1,6 +1,6 @@
 # Overcast
 
-**Version 1.0.0-alpha.1 — Overcast**
+**Version 1.1.0 — Operational Clarity**
 
 Overcast is a local-first network detection, asset-intelligence, and
 observability platform for networks you own or are explicitly authorized to
@@ -8,7 +8,7 @@ monitor. It resolves devices from evidence, aggregates communication flows,
 tracks changes, performs bounded active discovery, and explains why each signal
 fired.
 
-Overcast is a foundational alpha, not a production-readiness claim. The complete
+Overcast remains a foundational release, not a production-readiness claim. The complete
 fixture/demo path is operational; remote sensor mTLS, native Linux AF_PACKET,
 high-volume table partitioning, and hardware capture acceptance remain explicit
 follow-up work.
@@ -105,7 +105,7 @@ unauthorized.
 Overcast targets PostgreSQL **18.6**, the current stable 18 maintenance release,
 instead of inheriting a PostgreSQL 16 default from older tooling. PostgreSQL 19
 is still a beta line, so it is not an appropriate durable-state default for this
-alpha. Compose pins the exact PostgreSQL 18.6 Alpine image digest and uses the
+release. Compose pins the exact PostgreSQL 18.6 Alpine image digest and uses the
 PostgreSQL 18 volume layout. The schema uses explicit SQL, foreign keys, checks,
 indexes, idempotency keys, and auditable migrations—no runtime `create_all()`.
 

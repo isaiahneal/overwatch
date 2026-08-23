@@ -9,7 +9,7 @@ enforced product boundary rather than a settings slogan.
 - No packet payloads, credentials, HTTP bodies, or response bodies.
 - DNS question metadata is optional and can be replaced by a short SHA-256
   identifier with `privacy.redact_domains`.
-- HTTP host/user-agent parsing is disabled and not implemented in alpha.1.
+- HTTP host/user-agent parsing is disabled and not implemented in this release.
 - No cloud telemetry and no external AI provider.
 - Control plane and PostgreSQL are local.
 - Observations retain 30 days, flows 14 days, and audit history 365 days by
@@ -63,16 +63,16 @@ silently erase durable labels or the accountability trail.
 CSV export is available for assets and flows. Exported files are outside
 Overcast retention and must be protected/deleted by the operator.
 
-Alpha.1 does not yet provide arbitrary time-range deletion or a fully cascading
-asset erasure UI. Those operations need previewable impact reports and explicit
-handling of immutable audit records; their absence is a documented limitation,
-not hidden behavior. Never delete PostgreSQL volumes to approximate per-asset
-erasure without a backup.
+This release does not yet provide arbitrary time-range deletion or a fully
+cascading asset erasure UI. Those operations need previewable impact reports
+and explicit handling of immutable audit records; their absence is a documented
+limitation, not hidden behavior. Never delete PostgreSQL volumes to approximate
+per-asset erasure without a backup.
 
 ## AI
 
-AI is disabled at validation time in Overcast alpha.1. No metadata is transmitted
-to an AI provider. Any future provider layer must show a data preview, support
-redaction/model/cost/time limits, record an audit event, cite internal evidence
-IDs, and retain a deterministic local fallback. It may not perform remediation
-or offensive action.
+AI is disabled at validation time in this Overcast release. No metadata is
+transmitted to an AI provider. Any future provider layer must show a data
+preview, support redaction/model/cost/time limits, record an audit event, cite
+internal evidence IDs, and retain a deterministic local fallback. It may not
+perform remediation or offensive action.

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { Flow, FlowEndpoint } from '../lib/api';
-import { busiestUniqueLinks } from '../lib/topology';
+import {
+  busiestUniqueLinks,
+  flowMatches,
+  isMulticastAddress,
+  middleEllipsis,
+} from '../lib/topology';
 
 function endpoint(ip: string, thisDevice = false): FlowEndpoint {
   return {
@@ -51,5 +56,38 @@ describe('busiestUniqueLinks', () => {
       2,
     );
     expect(selected.map(({ id }) => id)).toEqual(['largest', 'this-device']);
+  });
+
+  it('keeps scope and protocol as independent filter dimensions', () => {
+    const external = flow('external', '192.168.1.10', '8.8.8.8', 100, true);
+    external.protocol = 'tcp';
+    external.direction = 'outbound';
+    expect(
+      flowMatches(external, {
+        scope: 'external',
+        protocols: new Set(['tcp']),
+        direction: 'outbound',
+        timeWindow: 'all',
+        query: '',
+      }),
+    ).toBe(true);
+    expect(
+      flowMatches(external, {
+        scope: 'local',
+        protocols: new Set(['tcp']),
+        direction: 'all',
+        timeWindow: 'all',
+        query: '',
+      }),
+    ).toBe(false);
+  });
+
+  it('classifies multicast and preserves distinguishing IPv6 suffixes', () => {
+    expect(isMulticastAddress('239.255.255.250')).toBe(true);
+    expect(isMulticastAddress('ff02::fb')).toBe(true);
+    expect(isMulticastAddress('1.1.1.1')).toBe(false);
+    expect(middleEllipsis('2606:4700:4700:0000:0000:0000:0000:1111', 24)).toMatch(
+      /^2606:4700.*1111$/,
+    );
   });
 });

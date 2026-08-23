@@ -37,12 +37,16 @@ func (s *Store) ListAssets(ctx context.Context, options storage.ListOptions) (co
 	if err != nil {
 		return contracts.Page[contracts.Asset]{}, err
 	}
-	rows, err := s.pool.Query(ctx, `SELECT a.id,a.display_name,a.device_type,COALESCE(a.vendor,''),a.identity_confidence,a.confidence_reason,a.first_seen,a.last_seen,a.tags,
+	rows, err := s.pool.Query(ctx, `SELECT a.id,a.display_name,COALESCE(a.user_label,''),a.device_type,COALESCE(a.vendor,''),a.identity_confidence,a.confidence_reason,a.first_seen,a.last_seen,a.tags,
 		ARRAY(SELECT DISTINCT m.address::text FROM mac_addresses m WHERE m.asset_id IN (SELECT child.id FROM assets child WHERE child.id=a.id OR child.merged_into_asset_id=a.id) ORDER BY m.address::text),
 		ARRAY(SELECT DISTINCT host(i.address) FROM ip_address_observations i WHERE i.asset_id IN (SELECT child.id FROM assets child WHERE child.id=a.id OR child.merged_into_asset_id=a.id) AND i.current ORDER BY host(i.address)),
 		ARRAY(SELECT DISTINCT h.name FROM hostnames h WHERE h.asset_id IN (SELECT child.id FROM assets child WHERE child.id=a.id OR child.merged_into_asset_id=a.id) ORDER BY h.name)
 		FROM assets a WHERE a.merged_into_asset_id IS NULL
-		AND ($1='' OR a.display_name ILIKE '%%'||$1||'%%' OR EXISTS(SELECT 1 FROM ip_address_observations i WHERE i.asset_id=a.id AND host(i.address) ILIKE '%%'||$1||'%%'))
+		AND ($1='' OR a.display_name ILIKE '%%'||$1||'%%' OR COALESCE(a.user_label,'') ILIKE '%%'||$1||'%%' OR COALESCE(a.vendor,'') ILIKE '%%'||$1||'%%' OR a.device_type ILIKE '%%'||$1||'%%'
+			OR EXISTS(SELECT 1 FROM assets child JOIN ip_address_observations i ON i.asset_id=child.id WHERE (child.id=a.id OR child.merged_into_asset_id=a.id) AND host(i.address) ILIKE '%%'||$1||'%%')
+			OR EXISTS(SELECT 1 FROM assets child JOIN mac_addresses m ON m.asset_id=child.id WHERE (child.id=a.id OR child.merged_into_asset_id=a.id) AND m.address::text ILIKE '%%'||$1||'%%')
+			OR EXISTS(SELECT 1 FROM assets child JOIN hostnames h ON h.asset_id=child.id WHERE (child.id=a.id OR child.merged_into_asset_id=a.id) AND h.name ILIKE '%%'||$1||'%%')
+			OR EXISTS(SELECT 1 FROM assets child JOIN services s ON s.asset_id=child.id WHERE (child.id=a.id OR child.merged_into_asset_id=a.id) AND s.active AND (s.name ILIKE '%%'||$1||'%%' OR s.product ILIKE '%%'||$1||'%%' OR s.protocol ILIKE '%%'||$1||'%%' OR s.port::text=$1)))
 		AND ($2::timestamptz IS NULL OR (a.last_seen,a.id)<($2,$3))
 		ORDER BY a.last_seen DESC,a.id DESC LIMIT $4`, options.Query, cursorTime, cursorID, limit+1)
 	if err != nil {
@@ -52,7 +56,7 @@ func (s *Store) ListAssets(ctx context.Context, options storage.ListOptions) (co
 	page := contracts.Page[contracts.Asset]{Items: []contracts.Asset{}}
 	for rows.Next() {
 		var asset contracts.Asset
-		if err := rows.Scan(&asset.ID, &asset.DisplayName, &asset.DeviceType, &asset.Vendor, &asset.IdentityConfidence, &asset.ConfidenceReason, &asset.FirstSeen, &asset.LastSeen, &asset.Tags, &asset.MACs, &asset.IPs, &asset.Hostnames); err != nil {
+		if err := rows.Scan(&asset.ID, &asset.DisplayName, &asset.UserLabel, &asset.DeviceType, &asset.Vendor, &asset.IdentityConfidence, &asset.ConfidenceReason, &asset.FirstSeen, &asset.LastSeen, &asset.Tags, &asset.MACs, &asset.IPs, &asset.Hostnames); err != nil {
 			return page, fmt.Errorf("scan asset: %w", err)
 		}
 		asset.Services = []contracts.Service{}
@@ -70,10 +74,67 @@ func (s *Store) ListAssets(ctx context.Context, options storage.ListOptions) (co
 	if err := s.hydrateAssetServices(ctx, page.Items); err != nil {
 		return page, err
 	}
+	if err := s.hydrateAssetEvidence(ctx, page.Items); err != nil {
+		return page, err
+	}
 	if err := s.hydrateThisDeviceAssets(ctx, page.Items); err != nil {
 		return page, err
 	}
 	return page, nil
+}
+
+func (s *Store) hydrateAssetEvidence(ctx context.Context, assets []contracts.Asset) error {
+	if len(assets) == 0 {
+		return nil
+	}
+	assetIDs := make([]string, len(assets))
+	assetIndex := make(map[string]int, len(assets))
+	for index := range assets {
+		assetIDs[index] = assets[index].ID
+		assetIndex[assets[index].ID] = index
+		assets[index].IdentityEvidence = []contracts.Evidence{}
+	}
+	rows, err := s.pool.Query(ctx, `SELECT parent.id,o.evidence
+		FROM assets parent
+		JOIN assets child ON child.id=parent.id OR child.merged_into_asset_id=parent.id
+		JOIN observations o ON o.asset_id=child.id
+		WHERE parent.id=ANY($1::text[]) AND jsonb_array_length(o.evidence)>0
+		ORDER BY parent.id,o.observed_at DESC`, assetIDs)
+	if err != nil {
+		return fmt.Errorf("list asset identity evidence: %w", err)
+	}
+	defer rows.Close()
+	seen := make(map[string]map[string]bool, len(assets))
+	for rows.Next() {
+		var assetID string
+		var encoded []byte
+		if err := rows.Scan(&assetID, &encoded); err != nil {
+			return fmt.Errorf("scan asset identity evidence: %w", err)
+		}
+		index, exists := assetIndex[assetID]
+		if !exists || len(assets[index].IdentityEvidence) >= 12 {
+			continue
+		}
+		var evidence []contracts.Evidence
+		if err := json.Unmarshal(encoded, &evidence); err != nil {
+			return fmt.Errorf("decode asset identity evidence: %w", err)
+		}
+		if seen[assetID] == nil {
+			seen[assetID] = make(map[string]bool)
+		}
+		for _, item := range evidence {
+			key := item.ID + "\x00" + item.Source + "\x00" + item.Summary
+			if seen[assetID][key] || len(assets[index].IdentityEvidence) >= 12 {
+				continue
+			}
+			seen[assetID][key] = true
+			assets[index].IdentityEvidence = append(assets[index].IdentityEvidence, item)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate asset identity evidence: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) hydrateThisDeviceAssets(ctx context.Context, assets []contracts.Asset) error {
@@ -158,11 +219,11 @@ func (s *Store) hydrateAssetServices(ctx context.Context, assets []contracts.Ass
 
 func (s *Store) GetAsset(ctx context.Context, assetID string) (contracts.Asset, error) {
 	var asset contracts.Asset
-	err := s.pool.QueryRow(ctx, `SELECT a.id,a.display_name,a.device_type,COALESCE(a.vendor,''),a.identity_confidence,a.confidence_reason,a.first_seen,a.last_seen,a.tags,
+	err := s.pool.QueryRow(ctx, `SELECT a.id,a.display_name,COALESCE(a.user_label,''),a.device_type,COALESCE(a.vendor,''),a.identity_confidence,a.confidence_reason,a.first_seen,a.last_seen,a.tags,
 		ARRAY(SELECT DISTINCT m.address::text FROM mac_addresses m WHERE m.asset_id IN (SELECT child.id FROM assets child WHERE child.id=a.id OR child.merged_into_asset_id=a.id) ORDER BY m.address::text),
 		ARRAY(SELECT DISTINCT host(i.address) FROM ip_address_observations i WHERE i.asset_id IN (SELECT child.id FROM assets child WHERE child.id=a.id OR child.merged_into_asset_id=a.id) AND i.current ORDER BY host(i.address)),
 		ARRAY(SELECT DISTINCT h.name FROM hostnames h WHERE h.asset_id IN (SELECT child.id FROM assets child WHERE child.id=a.id OR child.merged_into_asset_id=a.id) ORDER BY h.name)
-		FROM assets a WHERE a.id=$1 AND a.merged_into_asset_id IS NULL`, assetID).Scan(&asset.ID, &asset.DisplayName, &asset.DeviceType, &asset.Vendor, &asset.IdentityConfidence, &asset.ConfidenceReason, &asset.FirstSeen, &asset.LastSeen, &asset.Tags, &asset.MACs, &asset.IPs, &asset.Hostnames)
+		FROM assets a WHERE a.id=$1 AND a.merged_into_asset_id IS NULL`, assetID).Scan(&asset.ID, &asset.DisplayName, &asset.UserLabel, &asset.DeviceType, &asset.Vendor, &asset.IdentityConfidence, &asset.ConfidenceReason, &asset.FirstSeen, &asset.LastSeen, &asset.Tags, &asset.MACs, &asset.IPs, &asset.Hostnames)
 	if err == pgx.ErrNoRows {
 		return asset, storage.ErrNotFound
 	}
@@ -187,6 +248,9 @@ func (s *Store) GetAsset(ctx context.Context, assetID string) (contracts.Asset, 
 	}
 	rows.Close()
 	assets := []contracts.Asset{asset}
+	if err := s.hydrateAssetEvidence(ctx, assets); err != nil {
+		return asset, err
+	}
 	if err := s.hydrateThisDeviceAssets(ctx, assets); err != nil {
 		return asset, err
 	}

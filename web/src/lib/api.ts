@@ -18,11 +18,13 @@ export interface Service {
 export interface Asset {
   id: string;
   display_name: string;
+  user_label?: string;
   device_type: string;
   this_device: boolean;
   vendor?: string;
   identity_confidence: number;
   confidence_reason: string;
+  identity_evidence: Evidence[];
   first_seen: string;
   last_seen: string;
   macs: string[];
@@ -247,4 +249,22 @@ export function relativeTime(input: string): string {
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return `${String(hours)}h ago`;
   return `${String(Math.floor(hours / 24))}d ago`;
+}
+
+export function exactTime(input: string): string {
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'medium',
+  }).format(new Date(input));
+}
+
+export function compactTime(input: string): string {
+  const date = new Date(input);
+  const difference = Date.now() - date.getTime();
+  if (difference < 60_000) return 'Now';
+  if (difference < 24 * 60 * 60_000) return relativeTime(input);
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(date);
 }

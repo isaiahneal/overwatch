@@ -2,7 +2,7 @@
 
 ## Scope and trust boundaries
 
-Overcast handles security-sensitive network metadata. Alpha.1 assumes one local
+Overcast handles security-sensitive network metadata. This release assumes one local
 operator, a loopback-only control plane, PostgreSQL on a trusted host/network,
 and sensors running only on networks the operator owns or is authorized to
 monitor. A compromised host or database administrator is outside the protection
@@ -21,10 +21,10 @@ untrusted.
 | Malicious packet input | gopacket parsing, hard 1 MiB packet rejection in replay, fuzz tests, metadata-only output | Parser/library vulnerabilities remain dependency risk |
 | Packet payload leakage | Payload bytes are never copied into normalized events; config rejects payload retention | DNS names and network relationships remain sensitive metadata |
 | Malformed Nmap XML | 16 MiB stdout cap, 64 KiB stderr cap, only Nmap's exact inert `DOCTYPE nmaprun` is stripped, every other DTD/entity is rejected, strict XML parser, address/port validation, fuzz fixtures | Nmap itself remains a privileged external dependency if deployed incorrectly |
-| Malformed Zeek/Suricata JSON | 1 MiB record cap, typed parsers, required fields, version/source attribution, unknown-field tolerance, fixtures and fuzzing | File import currently stops on the first malformed line; batch quarantine UX is alpha.2 work |
+| Malformed Zeek/Suricata JSON | 1 MiB record cap, typed parsers, required fields, version/source attribution, unknown-field tolerance, fixtures and fuzzing | File import currently stops on the first malformed line; batch quarantine UX remains future work |
 | Sensor impersonation | Optional per-sensor high-entropy bearer token; only SHA-256 token hashes in config; constant-time comparison | Local HTTP bearer transport is not suitable for untrusted remote networks; mTLS is deferred and remote use is unsupported |
 | Replay attacks | Unique event ID and idempotency key make replay state-safe | A captured bearer token can submit new unique events until revoked; certificate enrollment/expiry is deferred |
-| Enrollment token abuse | Schema requires enrollment expiration and one-time consumption fields | Enrollment API and certificate issuance are not implemented in alpha.1 |
+| Enrollment token abuse | Schema requires enrollment expiration and one-time consumption fields | Enrollment API and certificate issuance are not implemented in this release |
 | API token theft | No default token; plaintext sensor token is environment-only and logs redact config | OS process/environment access can reveal a token; use host permissions and rotate on suspicion |
 | CSRF | Server is loopback-only; unsafe methods reject cross-site fetch metadata and mismatched Origin; JSON content type required | Non-browser clients without Origin are allowed by design and rely on host/auth trust |
 | XSS via hostnames/banners | React escapes text; JSON encoding; no raw HTML rendering; strict self-only CSP and `nosniff` | Future rich rendering must retain this boundary |
@@ -38,7 +38,7 @@ untrusted.
 | Log injection and secret leakage | Structured slog fields, sanitized request IDs, no request bodies/tokens logged, redacted config endpoint | External dependency logs must be reviewed separately |
 | Public control-plane exposure | Typed config rejects non-loopback bind | Reverse proxies/containers can change reachability; do not publish port 7842 |
 | Sensitive metadata leakage | Local storage, conservative extraction, domain redaction option, no cloud telemetry, AI disabled | Exports are plaintext and inherit destination filesystem permissions |
-| AI-provider leakage | AI configuration is rejected when enabled in alpha.1; deterministic summaries only | Provider-neutral audited/redacted transmission is future work |
+| AI-provider leakage | AI configuration is rejected when enabled in this release; deterministic summaries only | Provider-neutral audited/redacted transmission is future work |
 | Dependency compromise | Exact Go/npm versions and npm lock; pinned PostgreSQL digest; CI audit and local govulncheck command; minimal container user | Container base image tags are not digest-pinned yet; SBOM tool unavailable in this environment |
 
 ## HTTP security posture
@@ -49,7 +49,7 @@ containing newlines or outside the length bounds are replaced. The server uses
 header/read/idle limits; SSE intentionally has no global write timeout and owns
 its heartbeat/cancellation lifecycle.
 
-There is no cookie/session authentication in alpha.1. This is intentional for a
+There is no cookie/session authentication in this release. This is intentional for a
 single loopback operator and avoids pretending a login form secures a remotely
 exposed server. Remote/multi-user control-plane mode requires TLS, real principal
 authentication, secure sessions, authorization, and CSRF tokens before the bind

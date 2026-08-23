@@ -131,7 +131,7 @@ export function Overview({
             action="Explore flows"
             onAction={() => navigate('flows')}
           />
-          <Topology flows={flows} onSelectAsset={onSelectAsset} />
+          <Topology flows={flows} onSelectAsset={onSelectAsset} topN={6} compact />
         </article>
 
         <article className="panel signal-panel">

@@ -192,7 +192,7 @@ func writePrettyJSON(writer io.Writer, value any) {
 }
 
 func printHelp(writer io.Writer) {
-	fmt.Fprintln(writer, `Overcast 1.0.0-alpha.1
+	fmt.Fprintln(writer, `Overcast 1.1.0
 
 Local-first network asset intelligence and observability for authorized networks.
 

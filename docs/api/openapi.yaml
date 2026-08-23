@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Overcast API
-  version: 1.0.0-alpha.1
+  version: 1.1.0
   description: Local-first network asset intelligence and observability API.
 servers:
   - url: http://127.0.0.1:7842/api/v1

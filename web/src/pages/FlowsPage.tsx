@@ -1,186 +1,460 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowDownToLine, ArrowRight, Info, MapPin, Network, Search } from 'lucide-react';
+import { ArrowDownToLine, CirclePause, CirclePlay, List, Network, Search, X } from 'lucide-react';
+import { CopyValue } from '../components/CopyValue';
 import { DeviceIcon } from '../components/DeviceIcon';
 import { ThisDeviceBadge } from '../components/ThisDeviceBadge';
-import type { FlowEndpoint } from '../lib/api';
-import { api, formatBytes, relativeTime } from '../lib/api';
+import { Topology } from '../components/Topology';
+import type { Flow, FlowEndpoint } from '../lib/api';
+import { api, compactTime, exactTime, formatBytes } from '../lib/api';
 import { queryKeys } from '../lib/queries';
+import {
+  busiestUniqueLinks,
+  endpointLabel,
+  flowMatches,
+  flowPackets,
+  flowVolume,
+  observedDirection,
+  rankFlows,
+  type FlowDirection,
+  type FlowMetric,
+  type NetworkScope,
+  type TimeWindow,
+} from '../lib/topology';
 import { InlineError, PageIntro } from './AssetsPage';
 
-type Filter = string;
+interface FlowsPageProps {
+  assetID?: string | undefined;
+  onClearAssetFilter: () => void;
+  onSelectAsset: (id: string) => void;
+}
 
-export function FlowsPage() {
+type NetworkView = 'graph' | 'list';
+
+export function FlowsPage({ assetID, onClearAssetFilter, onSelectAsset }: FlowsPageProps) {
   const flows = useQuery({ queryKey: queryKeys.flows, queryFn: api.flows });
-  const [filter, setFilter] = useState<Filter>('all');
+  const [scope, setScope] = useState<NetworkScope>('all');
+  const [protocols, setProtocols] = useState<Set<string>>(new Set());
+  const [direction, setDirection] = useState<FlowDirection>('all');
+  const [timeWindow, setTimeWindow] = useState<TimeWindow>('24h');
+  const [metric, setMetric] = useState<FlowMetric>('bytes');
+  const [topN, setTopN] = useState(12);
   const [query, setQuery] = useState('');
+  const [view, setView] = useState<NetworkView>('graph');
+  const [pausedSnapshot, setPausedSnapshot] = useState<Flow[]>();
   const [selectedID, setSelectedID] = useState<string>();
-  const protocols = useMemo(
-    () => [...new Set((flows.data?.items ?? []).map((flow) => flow.protocol))].sort(),
+  const sourceItems = useMemo(
+    () => pausedSnapshot ?? flows.data?.items ?? [],
+    [flows.data?.items, pausedSnapshot],
+  );
+  const availableProtocols = useMemo(
+    () => [...new Set((flows.data?.items ?? []).map((flow) => flow.protocol.toLowerCase()))].sort(),
     [flows.data?.items],
   );
-  const items = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
-    return (flows.data?.items ?? []).filter((flow) => {
-      if (filter === 'local' && (!flow.initiator.local || !flow.responder.local)) return false;
-      if (filter === 'external' && flow.initiator.local && flow.responder.local) return false;
-      if (!['all', 'local', 'external'].includes(filter) && flow.protocol !== filter) return false;
-      return (
-        !normalized ||
-        [
-          flow.initiator.name,
-          flow.initiator.ip,
-          flow.responder.name,
-          flow.responder.ip,
-          flow.protocol,
-        ]
-          .join(' ')
-          .toLowerCase()
-          .includes(normalized)
-      );
+  const items = useMemo(
+    () =>
+      sourceItems.filter((flow) =>
+        flowMatches(flow, { scope, protocols, direction, timeWindow, query, assetID }),
+      ),
+    [assetID, direction, protocols, query, scope, sourceItems, timeWindow],
+  );
+  const rankedItems = useMemo(() => rankFlows(items, metric), [items, metric]);
+  const visibleLinks = useMemo(
+    () => busiestUniqueLinks(items, topN, metric).length,
+    [items, metric, topN],
+  );
+  const externalBytes = items.reduce(
+    (sum, flow) => sum + (flow.initiator.local && flow.responder.local ? 0 : flowVolume(flow)),
+    0,
+  );
+
+  const effectiveSelectedID =
+    selectedID && items.some((flow) => flow.id === selectedID) ? selectedID : undefined;
+
+  const toggleProtocol = (protocol: string) => {
+    setProtocols((current) => {
+      const next = new Set(current);
+      if (next.has(protocol)) next.delete(protocol);
+      else next.add(protocol);
+      return next;
     });
-  }, [filter, flows.data?.items, query]);
+  };
 
   return (
-    <div className="page-stack">
+    <div className="page-stack network-field-page">
       <PageIntro
         eyebrow="Communication evidence"
-        title="Endpoint traces"
-        detail="See who started each conversation, where it went, and what came back. Payloads are never collected."
+        title="Network Field"
+        detail="Explore observed conversations, protocols, direction, and remote endpoints without inferring unseen routes."
         action={
           <button
             type="button"
             className="secondary-button"
             onClick={() => window.location.assign('/api/v1/flows?limit=200')}
           >
-            <ArrowDownToLine aria-hidden="true" /> Export JSON
+            <ArrowDownToLine aria-hidden="true" /> Open JSON
           </button>
         }
       />
-      <section className="panel flows-panel">
-        <div className="flow-controls">
-          <div className="filter-rail" aria-label="Filter traffic">
-            {(['all', 'local', 'external', ...protocols] as const).map((value) => (
-              <button
-                type="button"
-                className={filter === value ? 'active' : ''}
-                key={value}
-                onClick={() => setFilter(value)}
-              >
-                {value === 'all' ? 'All traffic' : value === 'local' ? 'Local only' : value}
-              </button>
-            ))}
+
+      <section className="panel network-workspace">
+        <div className="network-primary-controls">
+          <div className="control-group">
+            <span>Scope</span>
+            <div className="segmented-control" aria-label="Conversation scope">
+              {(['all', 'external', 'local'] as const).map((value) => (
+                <button
+                  type="button"
+                  key={value}
+                  className={scope === value ? 'active' : ''}
+                  aria-pressed={scope === value}
+                  onClick={() => setScope(value)}
+                >
+                  {value === 'all' ? 'All' : value === 'external' ? 'External' : 'Local'}
+                </button>
+              ))}
+            </div>
           </div>
+          <div className="control-group protocol-control">
+            <span>Protocols</span>
+            <div className="protocol-filters" aria-label="Protocol filters">
+              {availableProtocols.map((protocol) => (
+                <button
+                  type="button"
+                  key={protocol}
+                  className={protocols.has(protocol) ? 'active' : ''}
+                  aria-pressed={protocols.has(protocol)}
+                  onClick={() => toggleProtocol(protocol)}
+                >
+                  {protocol.toUpperCase()}
+                </button>
+              ))}
+              {availableProtocols.length === 0 && <small>No protocols observed</small>}
+            </div>
+          </div>
+          <div className="view-switcher" aria-label="Network Field view">
+            <button
+              type="button"
+              className={view === 'graph' ? 'active' : ''}
+              aria-pressed={view === 'graph'}
+              onClick={() => setView('graph')}
+            >
+              <Network aria-hidden="true" /> Graph
+            </button>
+            <button
+              type="button"
+              className={view === 'list' ? 'active' : ''}
+              aria-pressed={view === 'list'}
+              onClick={() => setView('list')}
+            >
+              <List aria-hidden="true" /> List
+            </button>
+          </div>
+        </div>
+
+        <div className="network-secondary-controls">
           <label className="flow-search">
             <Search aria-hidden="true" />
-            <span className="sr-only">Search endpoints</span>
+            <span className="sr-only">Search conversations</span>
             <input
               value={query}
-              placeholder="Search endpoint or IP"
+              placeholder="Search endpoint, address, port, or protocol"
               onChange={(event) => setQuery(event.target.value)}
             />
           </label>
+          <ControlSelect
+            label="Time window"
+            value={timeWindow}
+            onChange={(value) => setTimeWindow(value as TimeWindow)}
+          >
+            <option value="15m">Last 15 minutes</option>
+            <option value="1h">Last hour</option>
+            <option value="24h">Last 24 hours</option>
+            <option value="all">All retained</option>
+          </ControlSelect>
+          <ControlSelect
+            label="Direction"
+            value={direction}
+            onChange={(value) => setDirection(value as FlowDirection)}
+          >
+            <option value="all">All directions</option>
+            <option value="outbound">Outbound</option>
+            <option value="inbound">Inbound</option>
+          </ControlSelect>
+          <ControlSelect
+            label="Rank graph by"
+            value={metric}
+            onChange={(value) => setMetric(value as FlowMetric)}
+          >
+            <option value="bytes">Observed bytes</option>
+            <option value="packets">Packet count</option>
+            <option value="recency">Most recent</option>
+          </ControlSelect>
+          <ControlSelect
+            label="Graph limit"
+            value={String(topN)}
+            onChange={(value) => setTopN(Number(value))}
+          >
+            <option value="6">Top 6</option>
+            <option value="12">Top 12</option>
+            <option value="25">Top 25</option>
+          </ControlSelect>
+          <button
+            type="button"
+            className={`live-view-control${pausedSnapshot ? ' paused' : ''}`}
+            onClick={() =>
+              setPausedSnapshot((current) => (current ? undefined : [...(flows.data?.items ?? [])]))
+            }
+          >
+            {pausedSnapshot ? (
+              <CirclePlay aria-hidden="true" />
+            ) : (
+              <CirclePause aria-hidden="true" />
+            )}
+            {pausedSnapshot ? 'Resume live view' : 'Pause view'}
+          </button>
         </div>
+
+        {(assetID || protocols.size > 0 || query || scope !== 'all' || direction !== 'all') && (
+          <div className="network-active-filters" aria-label="Active conversation filters">
+            {assetID && (
+              <button type="button" onClick={onClearAssetFilter}>
+                Related asset <X aria-hidden="true" />
+              </button>
+            )}
+            {protocols.size > 0 && (
+              <button type="button" onClick={() => setProtocols(new Set())}>
+                {protocols.size} protocol{protocols.size === 1 ? '' : 's'} <X aria-hidden="true" />
+              </button>
+            )}
+            {query && (
+              <button type="button" onClick={() => setQuery('')}>
+                Search: {query} <X aria-hidden="true" />
+              </button>
+            )}
+            {scope !== 'all' && (
+              <button type="button" onClick={() => setScope('all')}>
+                Scope: {scope} <X aria-hidden="true" />
+              </button>
+            )}
+            {direction !== 'all' && (
+              <button type="button" onClick={() => setDirection('all')}>
+                Direction: {direction} <X aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="network-summary" aria-live="polite">
+          <span>
+            <b>{visibleLinks}</b> of {items.length.toLocaleString()} conversations shown in graph by{' '}
+            {metric === 'bytes'
+              ? 'observed bytes'
+              : metric === 'packets'
+                ? 'packet count'
+                : 'recency'}
+          </span>
+          <span>
+            <b>{formatBytes(externalBytes)}</b> external traffic
+          </span>
+          <span className={pausedSnapshot ? 'paused' : 'live'}>
+            <i /> {pausedSnapshot ? 'View paused' : 'Live view'}
+          </span>
+        </div>
+
         {flows.isError && <InlineError message={flows.error.message} />}
         {flows.isLoading && (
-          <div className="table-skeleton">
+          <div className="network-loading" aria-label="Loading conversations">
             <span />
             <span />
             <span />
             <span />
           </div>
         )}
-        <div className="flow-list">
-          {items.map((flow) => {
-            const expanded = selectedID === flow.id;
-            return (
-              <article className={expanded ? 'flow-row expanded' : 'flow-row'} key={flow.id}>
-                <button
-                  type="button"
-                  className="flow-row-main"
-                  onClick={() => setSelectedID(expanded ? undefined : flow.id)}
-                >
-                  <span className={`protocol-badge ${flow.protocol}`}>
-                    {flow.protocol.toUpperCase()}
-                  </span>
-                  <EndpointSummary endpoint={flow.initiator} label="Initiator" />
-                  <div className="flow-path">
-                    <i />
-                    <ArrowRight aria-hidden="true" />
-                    <i />
-                  </div>
-                  <EndpointSummary endpoint={flow.responder} label={geoLabel(flow.responder)} />
-                  <div className="flow-volume">
-                    <strong>{formatBytes(flow.initiator_bytes + flow.responder_bytes)}</strong>
-                    <span>{formatPackets(flow.initiator_packets + flow.responder_packets)}</span>
-                    <small>{relativeTime(flow.last_seen)}</small>
-                  </div>
-                </button>
-                {expanded && (
-                  <div className="flow-trace-detail">
-                    <div>
-                      <span>
-                        <b>{formatBytes(flow.initiator_bytes)}</b> sent
-                      </span>
-                      <span>
-                        <b>{formatBytes(flow.responder_bytes)}</b> returned
-                      </span>
-                      <span>
-                        <b>{flow.sensor_id}</b> sensor
-                      </span>
-                      <span>
-                        <b>{flow.direction}</b> capture direction
-                      </span>
-                    </div>
-                    <p>
-                      <Info aria-hidden="true" /> Endpoint-to-endpoint metadata; NAT and
-                      intermediate hops are outside this sensor’s view.
-                    </p>
-                    {(!flow.initiator.local || !flow.responder.local) && (
-                      <p className="geo-attribution">
-                        <MapPin aria-hidden="true" /> Geographic locations are approximate.{' '}
-                        {flow.responder.geo.source ? (
-                          <a href="https://db-ip.com" target="_blank" rel="noreferrer">
-                            Geolocation by DB-IP Lite.
-                          </a>
-                        ) : (
-                          'Install the local GeoIP database to resolve public endpoints.'
-                        )}
-                      </p>
-                    )}
-                  </div>
-                )}
-              </article>
-            );
-          })}
-          {!flows.isLoading && items.length === 0 && (
-            <div className="empty-visual">
+        {!flows.isLoading && view === 'graph' && (
+          <div className="network-graph-view">
+            <div className="narrow-network-fallback">
               <Network aria-hidden="true" />
-              <strong>No matching traffic</strong>
-              <span>Try another filter, or wait for sensor metadata to arrive.</span>
+              <strong>Graph condensed at this width</strong>
+              <span>Use the conversation list for a readable narrow-screen investigation.</span>
+              <button type="button" className="secondary-button" onClick={() => setView('list')}>
+                Open conversation list
+              </button>
             </div>
-          )}
-        </div>
+            <Topology
+              flows={items}
+              topN={topN}
+              metric={metric}
+              selectedID={effectiveSelectedID}
+              onSelectFlow={setSelectedID}
+              onSelectAsset={onSelectAsset}
+              onIsolateEndpoint={setQuery}
+              onFilterProtocol={(protocol) => setProtocols(new Set([protocol.toLowerCase()]))}
+            />
+          </div>
+        )}
+        {!flows.isLoading && view === 'list' && (
+          <ConversationList
+            flows={rankedItems}
+            selectedID={effectiveSelectedID}
+            onSelect={setSelectedID}
+            onSelectAsset={onSelectAsset}
+          />
+        )}
       </section>
     </div>
   );
 }
 
-function EndpointSummary({ endpoint, label }: { endpoint: FlowEndpoint; label: string }) {
+function ControlSelect({
+  label,
+  value,
+  onChange,
+  children,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  children: React.ReactNode;
+}) {
   return (
-    <div className="endpoint">
+    <label className="control-select">
+      <span>{label}</span>
+      <select value={value} onChange={(event) => onChange(event.target.value)}>
+        {children}
+      </select>
+    </label>
+  );
+}
+
+function ConversationList({
+  flows,
+  selectedID,
+  onSelect,
+  onSelectAsset,
+}: {
+  flows: Flow[];
+  selectedID?: string | undefined;
+  onSelect: (id: string | undefined) => void;
+  onSelectAsset: (id: string) => void;
+}) {
+  if (flows.length === 0) {
+    return (
+      <div className="empty-visual">
+        <Network aria-hidden="true" />
+        <strong>No matching conversations</strong>
+        <span>Adjust the current filters to inspect retained traffic metadata.</span>
+      </div>
+    );
+  }
+  return (
+    <div className="conversation-table" role="table" aria-label="All matching conversations">
+      <div className="conversation-table-head" role="row">
+        <span role="columnheader">Protocol</span>
+        <span role="columnheader">Initiator</span>
+        <span role="columnheader">Responder</span>
+        <span role="columnheader">Direction</span>
+        <span role="columnheader">Volume</span>
+        <span role="columnheader">Last seen</span>
+      </div>
+      <div role="rowgroup">
+        {flows.map((flow) => {
+          const selected = selectedID === flow.id;
+          return (
+            <article className={`conversation-row${selected ? ' selected' : ''}`} key={flow.id}>
+              <button
+                type="button"
+                className="conversation-row-main"
+                role="row"
+                aria-expanded={selected}
+                onClick={() => onSelect(selected ? undefined : flow.id)}
+              >
+                <span role="cell" className={`protocol-badge ${flow.protocol}`}>
+                  {flow.protocol.toUpperCase()}
+                </span>
+                <EndpointSummary endpoint={flow.initiator} />
+                <EndpointSummary endpoint={flow.responder} />
+                <span role="cell" className="direction-cell">
+                  {observedDirection(flow)}
+                </span>
+                <span role="cell" className="volume-cell">
+                  <strong>{formatBytes(flowVolume(flow))}</strong>
+                  <small>{flowPackets(flow).toLocaleString()} packets</small>
+                </span>
+                <span role="cell" className="conversation-time" title={exactTime(flow.last_seen)}>
+                  {compactTime(flow.last_seen)}
+                </span>
+              </button>
+              {selected && (
+                <div className="conversation-row-detail">
+                  <div>
+                    <span>Initiator</span>
+                    <CopyValue value={formatEndpoint(flow.initiator)} />
+                  </div>
+                  <div>
+                    <span>Responder</span>
+                    <CopyValue value={formatEndpoint(flow.responder)} />
+                  </div>
+                  <div>
+                    <span>First observed</span>
+                    <strong>{exactTime(flow.first_seen)}</strong>
+                  </div>
+                  <div>
+                    <span>Last observed</span>
+                    <strong>{exactTime(flow.last_seen)}</strong>
+                  </div>
+                  <div>
+                    <span>Sensor</span>
+                    <strong>{flow.sensor_id}</strong>
+                  </div>
+                  <div>
+                    <span>Capture direction</span>
+                    <strong>{flow.direction || 'Unknown'}</strong>
+                  </div>
+                  <p>
+                    This is endpoint-to-endpoint metadata. Intermediate hops and NAT paths are not
+                    represented.
+                  </p>
+                  <div className="conversation-detail-actions">
+                    {flow.initiator.asset_id && (
+                      <button
+                        type="button"
+                        onClick={() => onSelectAsset(flow.initiator.asset_id ?? '')}
+                      >
+                        Open initiator asset
+                      </button>
+                    )}
+                    {flow.responder.asset_id && (
+                      <button
+                        type="button"
+                        onClick={() => onSelectAsset(flow.responder.asset_id ?? '')}
+                      >
+                        Open responder asset
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </article>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function EndpointSummary({ endpoint }: { endpoint: FlowEndpoint }) {
+  return (
+    <span role="cell" className="conversation-endpoint">
       <span className="endpoint-device">
         <DeviceIcon type={endpoint.device_type} aria-hidden="true" />
       </span>
       <span>
-        <small className="endpoint-label">
-          {label}
-          {endpoint.this_device && <ThisDeviceBadge compact />}
-        </small>
-        <strong>{endpoint.name}</strong>
-        <code>{formatEndpoint(endpoint)}</code>
+        <strong>{endpointLabel(endpoint)}</strong>
+        <code title={endpoint.ip}>{formatEndpoint(endpoint)}</code>
+        {endpoint.this_device && <ThisDeviceBadge compact />}
       </span>
-    </div>
+    </span>
   );
 }
 
@@ -188,17 +462,4 @@ function formatEndpoint(endpoint: FlowEndpoint): string {
   if (endpoint.port === 0) return endpoint.ip;
   const address = endpoint.ip.includes(':') ? `[${endpoint.ip}]` : endpoint.ip;
   return `${address}:${String(endpoint.port)}`;
-}
-
-function formatPackets(count: number): string {
-  return `${count.toLocaleString()} ${count === 1 ? 'packet' : 'packets'}`;
-}
-
-function geoLabel(endpoint: FlowEndpoint): string {
-  if (endpoint.local) return 'Local responder';
-  return (
-    [endpoint.geo.city, endpoint.geo.region, endpoint.geo.country_code ?? endpoint.geo.country]
-      .filter(Boolean)
-      .join(', ') || (endpoint.geo.database_available ? 'External endpoint' : 'GeoIP unavailable')
-  );
 }

@@ -34,4 +34,4 @@ sent every 15 seconds; slow subscribers are disconnected.
 
 The protobuf contract in `proto/overcast/v1/events.proto` reserves a compatible
 remote streaming boundary. Generated gRPC transport and mTLS enrollment are not
-operational in alpha.1 and should not be inferred from the contract file.
+operational in this release and should not be inferred from the contract file.

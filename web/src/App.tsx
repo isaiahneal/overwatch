@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
-  Activity,
   Bell,
   Box,
   CloudFog,
@@ -14,6 +13,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Waypoints,
   X,
 } from 'lucide-react';
 import { api } from './lib/api';
@@ -26,20 +26,26 @@ import { AlertsPage } from './pages/AlertsPage';
 import { ScansPage } from './pages/ScansPage';
 import { SensorsPage, SettingsPage } from './pages/SystemPages';
 
-type Page = 'overview' | 'assets' | 'flows' | 'alerts' | 'scans' | 'sensors' | 'settings';
+export type Page = 'overview' | 'assets' | 'flows' | 'alerts' | 'scans' | 'sensors' | 'settings';
+
+interface RouteState {
+  page: Page;
+  params: URLSearchParams;
+}
 
 const navigation = [
   { id: 'overview' as const, label: 'Overview', icon: LayoutDashboard },
   { id: 'assets' as const, label: 'Assets', icon: Box },
-  { id: 'flows' as const, label: 'Flows', icon: Activity },
+  { id: 'flows' as const, label: 'Network Field', icon: Waypoints },
   { id: 'alerts' as const, label: 'Signals', icon: Bell },
   { id: 'scans' as const, label: 'Discovery', icon: Network },
   { id: 'sensors' as const, label: 'Sensors', icon: Radio },
 ];
 
 export function App() {
-  const [page, setPage] = useState<Page>(() => pageFromHash());
-  const [selectedAsset, setSelectedAsset] = useState<string>();
+  const [route, setRoute] = useState<RouteState>(() => routeFromHash());
+  const page = route.page;
+  const selectedAsset = route.params.get('inspect') ?? undefined;
   const [mobileNav, setMobileNav] = useState(false);
   const liveStatus = useLiveUpdates();
   const summary = useQuery({ queryKey: queryKeys.summary, queryFn: api.summary });
@@ -50,16 +56,33 @@ export function App() {
   const sensors = useQuery({ queryKey: queryKeys.sensors, queryFn: api.sensors });
 
   useEffect(() => {
-    const onHash = () => setPage(pageFromHash());
+    const onHash = () => setRoute(routeFromHash());
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
-  const navigate = (next: Page) => {
-    setPageHash(next);
-    setPage(next);
+  const navigate = (next: Page, params?: Record<string, string>) => {
+    const nextRoute = { page: next, params: new URLSearchParams(params) };
+    setRouteHash(nextRoute);
+    setRoute(nextRoute);
     setMobileNav(false);
   };
+
+  const updateRouteParams = useCallback((update: (params: URLSearchParams) => void) => {
+    setRoute((current) => {
+      const next = { page: current.page, params: new URLSearchParams(current.params) };
+      update(next.params);
+      setRouteHash(next);
+      return next;
+    });
+  }, []);
+
+  const openAsset = (id: string) => updateRouteParams((params) => params.set('inspect', id));
+  const closeAsset = useCallback(
+    () => updateRouteParams((params) => params.delete('inspect')),
+    [updateRouteParams],
+  );
+  const openAssetInNetwork = (id: string) => navigate('flows', { asset: id });
 
   const initialLoading = [summary, assets, flows, alerts, scans, sensors].some(
     (query) => query.isLoading,
@@ -80,7 +103,7 @@ export function App() {
           </span>
           <span>
             <strong>Overcast</strong>
-            <small>Overcast · alpha.1</small>
+            <small>Overcast · v1.1.0</small>
           </span>
           <button
             type="button"
@@ -152,21 +175,29 @@ export function App() {
           >
             <Menu />
           </button>
-          <label className="global-search">
+          <button type="button" className="global-search" onClick={() => navigate('assets')}>
             <Search aria-hidden="true" />
-            <span className="sr-only">Search Overcast</span>
-            <input
-              placeholder="Search assets, addresses, services…"
-              onFocus={() => navigate('assets')}
-            />
-          </label>
+            <span>Search assets, addresses, services…</span>
+          </button>
           <div className="topbar-state">
-            {liveStatus !== 'connected' && (
-              <span className={`connection-warning ${liveStatus}`}>
-                <i /> {liveStatus}
+            {sensors.data?.items[0] && (
+              <span className="capture-state">
+                <Radio aria-hidden="true" /> {sensors.data.items[0].name} ·{' '}
+                {sensors.data.items[0].capture_state}
               </span>
             )}
-            <span className="time-window">Last 24 hours</span>
+            <span className={`connection-warning ${liveStatus}`}>
+              <i /> {liveStatus}
+            </span>
+            {summary.data && (
+              <span className="time-window">
+                Updated{' '}
+                {new Date(summary.data.generated_at).toLocaleTimeString([], {
+                  hour: 'numeric',
+                  minute: '2-digit',
+                })}
+              </span>
+            )}
           </div>
         </header>
         <div className="page-container">
@@ -188,31 +219,47 @@ export function App() {
               scans={scans.data?.items ?? []}
               sensors={sensors.data?.items ?? []}
               navigate={navigate}
-              onSelectAsset={setSelectedAsset}
+              onSelectAsset={openAsset}
             />
           )}
-          {page === 'assets' && <AssetsPage onSelectAsset={setSelectedAsset} />}
-          {page === 'flows' && <FlowsPage />}
+          {page === 'assets' && (
+            <AssetsPage onSelectAsset={openAsset} selectedAssetID={selectedAsset} />
+          )}
+          {page === 'flows' && (
+            <FlowsPage
+              assetID={route.params.get('asset') ?? undefined}
+              onClearAssetFilter={() => updateRouteParams((params) => params.delete('asset'))}
+              onSelectAsset={openAsset}
+            />
+          )}
           {page === 'alerts' && <AlertsPage />}
           {page === 'scans' && <ScansPage />}
           {page === 'sensors' && <SensorsPage />}
           {page === 'settings' && <SettingsPage />}
         </div>
       </main>
-      <AssetDrawer assetID={selectedAsset} onClose={() => setSelectedAsset(undefined)} />
+      <AssetDrawer
+        assetID={selectedAsset}
+        onClose={closeAsset}
+        onOpenNetwork={openAssetInNetwork}
+      />
     </div>
   );
 }
 
-function pageFromHash(): Page {
-  const value = window.location.hash.slice(1);
-  return ['overview', 'assets', 'flows', 'alerts', 'scans', 'sensors', 'settings'].includes(value)
-    ? (value as Page)
+function routeFromHash(): RouteState {
+  const [pageValue = '', query = ''] = window.location.hash.slice(1).split('?');
+  const page = ['overview', 'assets', 'flows', 'alerts', 'scans', 'sensors', 'settings'].includes(
+    pageValue,
+  )
+    ? (pageValue as Page)
     : 'overview';
+  return { page, params: new URLSearchParams(query) };
 }
 
-function setPageHash(page: Page): void {
-  window.location.hash = page;
+function setRouteHash(route: RouteState): void {
+  const query = route.params.toString();
+  window.location.hash = `${route.page}${query ? `?${query}` : ''}`;
 }
 
 function AppSkeleton() {

@@ -10,7 +10,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/isaiahneal/overcast/internal/version.Version=1.0.0-alpha.1" -o /out/overcast-server ./cmd/overcast-server
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/isaiahneal/overcast/internal/version.Version=1.1.0" -o /out/overcast-server ./cmd/overcast-server
 
 FROM alpine:3.23@sha256:fd791d74b68913cbb027c6546007b3f0d3bc45125f797758156952bc2d6daf40
 RUN apk add --no-cache ca-certificates nmap && addgroup -S overcast && adduser -S -G overcast overcast

@@ -230,7 +230,7 @@ func (cfg Config) Validate() error {
 		problems = append(problems, errors.New("sensor id, queue_capacity, or spool_max_bytes is invalid"))
 	}
 	if cfg.Capture.PayloadRetention || cfg.Privacy.RetainPayloads {
-		problems = append(problems, errors.New("packet payload retention is not supported in Overcast alpha.1"))
+		problems = append(problems, errors.New("packet payload retention is not supported in this Overcast release"))
 	}
 	for _, scope := range cfg.AuthorizedScopes {
 		if _, _, err := net.ParseCIDR(scope); err != nil {
@@ -256,7 +256,7 @@ func (cfg Config) Validate() error {
 		}
 	}
 	if cfg.AI.Enabled {
-		problems = append(problems, errors.New("AI providers are intentionally disabled in Overcast alpha.1; deterministic summaries remain available"))
+		problems = append(problems, errors.New("AI providers are intentionally disabled in this Overcast release; deterministic summaries remain available"))
 	}
 	return errors.Join(problems...)
 }

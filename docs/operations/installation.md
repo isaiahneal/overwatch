@@ -72,7 +72,7 @@ sudo --preserve-env=OVERCAST_CONFIG,OVERCAST_SENSOR_TOKEN \
 
 Do not run the server as root. The sensor process opens libpcap and currently
 retains its launch identity; early post-open privilege dropping is not complete
-in alpha.1. Prefer a dedicated service account and the smallest viable OS
+in this release. Prefer a dedicated service account and the smallest viable OS
 permission.
 
 `deploy/launchd` contains separate server and sensor plists. Review every path
