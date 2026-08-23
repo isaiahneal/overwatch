@@ -11,5 +11,6 @@ All notable changes to Overcast are documented here.
 - Fixed Nmap compound-duration arguments and safely accepted Nmap's inert XML declaration; validated both a real `/32` scan and one-click attached-network discovery.
 - Validated the real macOS `en0` libpcap sensor against the non-demo control plane, including ARP/TCP/UDP flows, IPv4/IPv6 locality, initiator repair, durable spool replay, and remote endpoint identity isolation.
 - Added a sensor-scoped `This device` identity across traffic traces, the live Network Field, asset inventory, and asset detail, while retaining exact IP and port evidence beside the marker.
+- Fixed responsive Network Field icon overflow and replaced the 100-line overview pileup with six volume-ranked, unique endpoint links; the full conversation set remains available in the relationship table and Flows view.
 
 This remains an alpha. Additional hardware/OS combinations, remote multi-host mTLS operations, and large-network performance require environment-specific validation.

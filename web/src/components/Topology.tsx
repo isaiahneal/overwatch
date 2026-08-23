@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { ArrowRight, Info, MapPin, Network, TableProperties } from 'lucide-react';
 import type { Flow, FlowEndpoint } from '../lib/api';
 import { formatBytes } from '../lib/api';
+import { busiestUniqueLinks } from '../lib/topology';
 import { DeviceIcon } from './DeviceIcon';
 import { ThisDeviceBadge } from './ThisDeviceBadge';
 
@@ -32,9 +33,10 @@ export function Topology({ flows, onSelectAsset }: TopologyProps) {
       }),
     [filter, flows],
   );
+  const fieldFlows = useMemo(() => busiestUniqueLinks(filtered), [filtered]);
   const [selectedID, setSelectedID] = useState<string>();
-  const selected = filtered.find((flow) => flow.id === selectedID) ?? filtered[0];
-  const { nodes, edges, height } = useMemo(() => buildField(filtered), [filtered]);
+  const selected = filtered.find((flow) => flow.id === selectedID) ?? fieldFlows[0] ?? filtered[0];
+  const { nodes, edges, height } = useMemo(() => buildField(fieldFlows), [fieldFlows]);
   const externalBytes = filtered.reduce(
     (sum, flow) =>
       sum +
@@ -71,7 +73,10 @@ export function Topology({ flows, onSelectAsset }: TopologyProps) {
         </div>
         <div className="traffic-stats" aria-label="Field totals">
           <span>
-            <b>{filtered.length}</b> conversations
+            <b>{fieldFlows.length}</b> busiest links shown
+          </span>
+          <span>
+            <b>{filtered.length}</b> conversations total
           </span>
           <span>
             <b>{formatBytes(externalBytes)}</b> external
@@ -94,8 +99,9 @@ export function Topology({ flows, onSelectAsset }: TopologyProps) {
         >
           <title id="topology-title">Observed endpoint-to-endpoint traffic</title>
           <desc id="topology-desc">
-            Every line represents a persisted flow. Line width reflects observed bytes and the
-            moving dash follows that exact line toward the responder.
+            Each line is the highest-volume persisted flow for one unique endpoint pair. Line width
+            reflects observed bytes and the moving dash follows that exact line toward the
+            responder.
           </desc>
           <defs>
             <linearGradient id="edge-gradient" x1="0" x2="1">
@@ -155,7 +161,13 @@ export function Topology({ flows, onSelectAsset }: TopologyProps) {
             <strong>
               {node.endpoint.this_device ? 'This device' : shortLabel(node.endpoint.name)}
             </strong>
-            <small>{node.endpoint.local ? node.endpoint.ip : geoLabel(node.endpoint)}</small>
+            {node.endpoint.local ? (
+              (node.endpoint.this_device || node.endpoint.name !== node.endpoint.ip) && (
+                <small>{node.endpoint.ip}</small>
+              )
+            ) : (
+              <small>{geoLabel(node.endpoint)}</small>
+            )}
           </button>
         ))}
       </div>
@@ -283,7 +295,12 @@ function buildField(flows: Flow[]) {
     endpoints.set(flow.initiator.ip, flow.initiator);
     endpoints.set(flow.responder.ip, flow.responder);
   }
-  const locals = [...endpoints.entries()].filter(([, endpoint]) => endpoint.local);
+  const locals = [...endpoints.entries()]
+    .filter(([, endpoint]) => endpoint.local)
+    .sort((left, right) => {
+      const devicePriority = Number(right[1].this_device) - Number(left[1].this_device);
+      return devicePriority || left[0].localeCompare(right[0]);
+    });
   const external = [...endpoints.entries()].filter(([, endpoint]) => !endpoint.local);
   const height = Math.max(
     460,
@@ -306,7 +323,7 @@ function positionLocals(entries: [string, FlowEndpoint][]): Node[] {
   return entries.map(([id, endpoint], index) => ({
     id,
     endpoint,
-    x: index % 2 === 0 ? 115 : 290,
+    x: index % 2 === 0 ? 110 : 330,
     y: 90 + Math.floor(index / 2) * 110,
   }));
 }

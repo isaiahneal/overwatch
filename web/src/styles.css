@@ -675,7 +675,7 @@ button:disabled {
   background: rgba(97, 214, 181, 0.035);
   filter: blur(45px);
 }
-.topology-wrap svg {
+.topology-wrap > svg {
   width: 100%;
   height: 330px;
   overflow: visible;
@@ -2526,7 +2526,7 @@ button:disabled {
   .topology-wrap {
     min-height: 300px;
   }
-  .topology-wrap svg {
+  .topology-wrap > svg {
     height: 300px;
   }
 }
@@ -2823,7 +2823,7 @@ body {
   );
   filter: none;
 }
-.traffic-field .topology-wrap svg {
+.traffic-field .topology-wrap > svg {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -2913,7 +2913,9 @@ body {
   color: #abc0f5;
   box-shadow: 0 9px 30px rgba(79, 117, 219, 0.12);
 }
-.field-node-icon svg {
+.field-node-icon > svg {
+  position: static;
+  inset: auto;
   width: 21px;
   height: 21px;
 }
@@ -3511,5 +3513,15 @@ body {
     align-items: flex-start;
     flex-direction: column;
     gap: 2px;
+  }
+  .field-node {
+    width: 76px;
+  }
+  .field-node strong {
+    padding-inline: 4px;
+    font-size: 11px;
+  }
+  .field-node small {
+    font-size: 10px;
   }
 }
