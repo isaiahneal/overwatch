@@ -1,7 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
-import { CircleGauge, Clock3, Fingerprint, Network, Server, X } from 'lucide-react';
+import { CircleGauge, Clock3, Fingerprint, Server, X } from 'lucide-react';
 import { api, relativeTime } from '../lib/api';
 import { queryKeys } from '../lib/queries';
+import { DeviceIcon } from './DeviceIcon';
+import { ThisDeviceBadge } from './ThisDeviceBadge';
 
 interface AssetDrawerProps {
   assetID: string | undefined;
@@ -44,11 +46,12 @@ export function AssetDrawer({ assetID, onClose }: AssetDrawerProps) {
             <div className="drawer-hero">
               <div className="device-orbit">
                 <span />
-                <Network aria-hidden="true" />
+                <DeviceIcon type={asset.data.device_type} aria-hidden="true" />
               </div>
               <p className="eyebrow">Observed asset</p>
               <h2>{asset.data.display_name}</h2>
               <div className="chip-row">
+                {asset.data.this_device && <ThisDeviceBadge />}
                 <span className="chip">{asset.data.device_type}</span>
                 <span className="chip confidence">
                   {Math.round(asset.data.identity_confidence * 100)}% identity
@@ -66,7 +69,7 @@ export function AssetDrawer({ assetID, onClose }: AssetDrawerProps) {
                   <strong>{asset.data.macs.join(', ') || 'Not observed'}</strong>
                 </div>
                 <div>
-                  <span>Current IPs</span>
+                  <span>{asset.data.this_device ? 'This device IPs' : 'Current IPs'}</span>
                   <strong>{asset.data.ips.join(', ') || 'Not observed'}</strong>
                 </div>
                 <div>

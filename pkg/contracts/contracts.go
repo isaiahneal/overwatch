@@ -72,6 +72,7 @@ type Asset struct {
 	ID                 string    `json:"id"`
 	DisplayName        string    `json:"display_name"`
 	DeviceType         string    `json:"device_type"`
+	ThisDevice         bool      `json:"this_device"`
 	Vendor             string    `json:"vendor,omitempty"`
 	IdentityConfidence float64   `json:"identity_confidence"`
 	ConfidenceReason   string    `json:"confidence_reason"`
@@ -129,6 +130,7 @@ type FlowEndpoint struct {
 	AssetID    string      `json:"asset_id,omitempty"`
 	Name       string      `json:"name"`
 	DeviceType string      `json:"device_type"`
+	ThisDevice bool        `json:"this_device"`
 	Vendor     string      `json:"vendor,omitempty"`
 	Local      bool        `json:"local"`
 	Geo        GeoLocation `json:"geo"`

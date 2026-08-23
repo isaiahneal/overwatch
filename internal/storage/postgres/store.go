@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"net"
+	"strings"
 
 	"github.com/isaiahneal/overcast/internal/config"
 	"github.com/isaiahneal/overcast/internal/enrichment"
@@ -13,6 +15,8 @@ type Store struct {
 	pool           *pgxpool.Pool
 	detectionRules map[string]bool
 	geo            *enrichment.GeoResolver
+	localSensorID  string
+	localAddresses map[string]struct{}
 }
 
 func Open(ctx context.Context, cfg config.Database) (*Store, error) {
@@ -40,6 +44,43 @@ func (s *Store) ConfigureDetections(rules map[string]bool) {
 	for ruleID, enabled := range rules {
 		s.detectionRules[ruleID] = enabled
 	}
+}
+
+// ConfigureLocalDevice identifies addresses assigned to the host running the
+// local sensor. The sensor ID check prevents a remote sensor that happens to
+// reuse the same private address from being labeled as this control-plane host.
+func (s *Store) ConfigureLocalDevice(sensorID string) {
+	s.localSensorID = strings.TrimSpace(sensorID)
+	s.localAddresses = interfaceAddressSet()
+}
+
+func interfaceAddressSet() map[string]struct{} {
+	result := make(map[string]struct{})
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return result
+	}
+	for _, networkInterface := range interfaces {
+		addresses, addressErr := networkInterface.Addrs()
+		if addressErr != nil {
+			continue
+		}
+		for _, address := range addresses {
+			host, _, parseErr := net.ParseCIDR(address.String())
+			if parseErr == nil && !host.IsUnspecified() {
+				result[host.String()] = struct{}{}
+			}
+		}
+	}
+	return result
+}
+
+func (s *Store) isThisDevice(sensorID, address string) bool {
+	if s.localSensorID == "" || sensorID != s.localSensorID {
+		return false
+	}
+	_, exists := s.localAddresses[address]
+	return exists
 }
 
 func (s *Store) ConfigureGeoIP(path, source string) error {

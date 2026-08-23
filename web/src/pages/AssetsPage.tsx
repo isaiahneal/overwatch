@@ -2,6 +2,8 @@ import { useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Box, Filter, Search, SlidersHorizontal } from 'lucide-react';
+import { DeviceIcon } from '../components/DeviceIcon';
+import { ThisDeviceBadge } from '../components/ThisDeviceBadge';
 import { api, relativeTime } from '../lib/api';
 import { queryKeys } from '../lib/queries';
 
@@ -160,10 +162,13 @@ export function AssetsPage({ onSelectAsset }: AssetsPageProps) {
                 >
                   <span role="cell" className="asset-cell">
                     <i>
-                      <Box aria-hidden="true" />
+                      <DeviceIcon type={asset.device_type} aria-hidden="true" />
                     </i>
                     <span>
-                      <strong>{asset.display_name}</strong>
+                      <span className="asset-name-line">
+                        <strong>{asset.display_name}</strong>
+                        {asset.this_device && <ThisDeviceBadge compact />}
+                      </span>
                       <small>{asset.device_type}</small>
                     </span>
                   </span>

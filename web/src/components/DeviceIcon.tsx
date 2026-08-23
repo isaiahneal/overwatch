@@ -4,6 +4,7 @@ import {
   Globe2,
   Laptop,
   Lightbulb,
+  Monitor,
   Router,
   Server,
   Smartphone,
@@ -20,6 +21,8 @@ export function DeviceIcon({ type, ...props }: LucideProps & { type?: string }) 
       return <Router {...props} />;
     case 'laptop':
       return <Laptop {...props} />;
+    case 'computer':
+      return <Monitor {...props} />;
     case 'server':
       return <Server {...props} />;
     case 'iot':

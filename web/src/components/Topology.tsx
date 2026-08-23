@@ -3,6 +3,7 @@ import { ArrowRight, Info, MapPin, Network, TableProperties } from 'lucide-react
 import type { Flow, FlowEndpoint } from '../lib/api';
 import { formatBytes } from '../lib/api';
 import { DeviceIcon } from './DeviceIcon';
+import { ThisDeviceBadge } from './ThisDeviceBadge';
 
 interface TopologyProps {
   flows: Flow[];
@@ -137,19 +138,23 @@ export function Topology({ flows, onSelectAsset }: TopologyProps) {
         {nodes.map((node) => (
           <button
             type="button"
-            className={`field-node ${node.endpoint.local ? 'local' : 'external'}`}
+            className={`field-node ${node.endpoint.local ? 'local' : 'external'}${node.endpoint.this_device ? ' this-device' : ''}`}
             style={{ left: `${String(node.x / 10)}%`, top: `${String((node.y / height) * 100)}%` }}
             key={node.id}
             onClick={() => node.endpoint.asset_id && onSelectAsset(node.endpoint.asset_id)}
             disabled={!node.endpoint.asset_id}
             aria-label={
-              node.endpoint.asset_id ? `Inspect ${node.endpoint.name}` : node.endpoint.name
+              node.endpoint.asset_id
+                ? `Inspect ${node.endpoint.this_device ? 'this device, ' : ''}${node.endpoint.name}`
+                : node.endpoint.name
             }
           >
             <span className="field-node-icon">
               <DeviceIcon type={node.endpoint.device_type} aria-hidden="true" />
             </span>
-            <strong>{shortLabel(node.endpoint.name)}</strong>
+            <strong>
+              {node.endpoint.this_device ? 'This device' : shortLabel(node.endpoint.name)}
+            </strong>
             <small>{node.endpoint.local ? node.endpoint.ip : geoLabel(node.endpoint)}</small>
           </button>
         ))}
@@ -175,10 +180,10 @@ export function Topology({ flows, onSelectAsset }: TopologyProps) {
               onClick={() => setSelectedID(flow.id)}
             >
               <span>
-                {flow.initiator.name} · {formatEndpoint(flow.initiator)}
+                {endpointName(flow.initiator)} · {formatEndpoint(flow.initiator)}
               </span>
               <span>
-                {flow.responder.name} · {formatEndpoint(flow.responder)}
+                {endpointName(flow.responder)} · {formatEndpoint(flow.responder)}
               </span>
               <span>{formatBytes(flow.initiator_bytes + flow.responder_bytes)}</span>
             </button>
@@ -251,7 +256,10 @@ function TraceEndpoint({
         <DeviceIcon type={endpoint.device_type} aria-hidden="true" />
       </span>
       <div>
-        <small>{label}</small>
+        <small className="trace-endpoint-label">
+          {label}
+          {endpoint.this_device && <ThisDeviceBadge compact />}
+        </small>
         <strong>{endpoint.name}</strong>
         <code>{formatEndpoint(endpoint)}</code>
         <span>
@@ -329,6 +337,10 @@ function geoLabel(endpoint: FlowEndpoint): string {
 
 function shortLabel(label: string): string {
   return label.length > 23 ? `${label.slice(0, 20)}…` : label;
+}
+
+function endpointName(endpoint: FlowEndpoint): string {
+  return endpoint.this_device ? `This device (${endpoint.name})` : endpoint.name;
 }
 
 function formatEndpoint(endpoint: FlowEndpoint): string {

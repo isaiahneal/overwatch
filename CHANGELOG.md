@@ -10,5 +10,6 @@ All notable changes to Overcast are documented here.
 - Added directional endpoint traces, local-only public-IP geography, real device-class icons, a traffic-backed Network Field, attached-network discovery suggestions, readable typography, and visible scanner failure detail.
 - Fixed Nmap compound-duration arguments and safely accepted Nmap's inert XML declaration; validated both a real `/32` scan and one-click attached-network discovery.
 - Validated the real macOS `en0` libpcap sensor against the non-demo control plane, including ARP/TCP/UDP flows, IPv4/IPv6 locality, initiator repair, durable spool replay, and remote endpoint identity isolation.
+- Added a sensor-scoped `This device` identity across traffic traces, the live Network Field, asset inventory, and asset detail, while retaining exact IP and port evidence beside the marker.
 
 This remains an alpha. Additional hardware/OS combinations, remote multi-host mTLS operations, and large-network performance require environment-specific validation.

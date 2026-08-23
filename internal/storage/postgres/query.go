@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"sort"
 	"strings"
 	"time"
 
@@ -69,7 +70,52 @@ func (s *Store) ListAssets(ctx context.Context, options storage.ListOptions) (co
 	if err := s.hydrateAssetServices(ctx, page.Items); err != nil {
 		return page, err
 	}
+	if err := s.hydrateThisDeviceAssets(ctx, page.Items); err != nil {
+		return page, err
+	}
 	return page, nil
+}
+
+func (s *Store) hydrateThisDeviceAssets(ctx context.Context, assets []contracts.Asset) error {
+	if len(assets) == 0 || s.localSensorID == "" || len(s.localAddresses) == 0 {
+		return nil
+	}
+	assetIDs := make([]string, len(assets))
+	assetIndex := make(map[string]int, len(assets))
+	for index := range assets {
+		assetIDs[index] = assets[index].ID
+		assetIndex[assets[index].ID] = index
+	}
+	addresses := make([]string, 0, len(s.localAddresses))
+	for address := range s.localAddresses {
+		addresses = append(addresses, address)
+	}
+	sort.Strings(addresses)
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT parent.id
+		FROM ip_address_observations i
+		JOIN assets child ON child.id=i.asset_id
+		JOIN assets parent ON parent.id=COALESCE(child.merged_into_asset_id,child.id)
+		WHERE i.sensor_id=$1 AND host(i.address)=ANY($2::text[]) AND parent.id=ANY($3::text[])`, s.localSensorID, addresses, assetIDs)
+	if err != nil {
+		return fmt.Errorf("identify local device assets: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var assetID string
+		if err := rows.Scan(&assetID); err != nil {
+			return fmt.Errorf("scan local device asset: %w", err)
+		}
+		if index, exists := assetIndex[assetID]; exists {
+			assets[index].ThisDevice = true
+			if assets[index].DeviceType == "unknown" {
+				assets[index].DeviceType = "computer"
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate local device assets: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) hydrateAssetServices(ctx context.Context, assets []contracts.Asset) error {
@@ -136,7 +182,15 @@ func (s *Store) GetAsset(ctx context.Context, assetID string) (contracts.Asset, 
 		}
 		asset.Services = append(asset.Services, service)
 	}
-	return asset, rows.Err()
+	if err := rows.Err(); err != nil {
+		return asset, err
+	}
+	rows.Close()
+	assets := []contracts.Asset{asset}
+	if err := s.hydrateThisDeviceAssets(ctx, assets); err != nil {
+		return asset, err
+	}
+	return assets[0], nil
 }
 
 func (s *Store) ListFlows(ctx context.Context, options storage.ListOptions) (contracts.Page[contracts.Flow], error) {
@@ -219,15 +273,19 @@ func (s *Store) hydrateFlowEndpoints(ctx context.Context, flows []contracts.Flow
 	}
 	rows.Close()
 	for index := range flows {
-		flows[index].Initiator = s.flowEndpoint(flows[index].InitiatorIP, flows[index].InitiatorPort, identities[flows[index].InitiatorIP])
-		flows[index].Responder = s.flowEndpoint(flows[index].ResponderIP, flows[index].ResponderPort, identities[flows[index].ResponderIP])
+		flows[index].Initiator = s.flowEndpoint(flows[index].SensorID, flows[index].InitiatorIP, flows[index].InitiatorPort, identities[flows[index].InitiatorIP])
+		flows[index].Responder = s.flowEndpoint(flows[index].SensorID, flows[index].ResponderIP, flows[index].ResponderPort, identities[flows[index].ResponderIP])
 	}
 	return nil
 }
 
-func (s *Store) flowEndpoint(address string, port uint16, identity endpointIdentity) contracts.FlowEndpoint {
+func (s *Store) flowEndpoint(sensorID, address string, port uint16, identity endpointIdentity) contracts.FlowEndpoint {
 	endpoint := contracts.FlowEndpoint{IP: address, Port: port, AssetID: identity.assetID, Name: identity.name, DeviceType: identity.deviceType, Vendor: identity.vendor}
-	endpoint.Local = identity.assetID != ""
+	endpoint.ThisDevice = s.isThisDevice(sensorID, address)
+	if endpoint.ThisDevice && (endpoint.DeviceType == "" || endpoint.DeviceType == "unknown") {
+		endpoint.DeviceType = "computer"
+	}
+	endpoint.Local = endpoint.ThisDevice || identity.assetID != ""
 	if endpoint.Name == "" {
 		endpoint.Name = address
 	}

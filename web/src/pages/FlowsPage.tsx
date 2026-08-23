@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowDownToLine, ArrowRight, Info, MapPin, Network, Search } from 'lucide-react';
 import { DeviceIcon } from '../components/DeviceIcon';
+import { ThisDeviceBadge } from '../components/ThisDeviceBadge';
 import type { FlowEndpoint } from '../lib/api';
 import { api, formatBytes, relativeTime } from '../lib/api';
 import { queryKeys } from '../lib/queries';
@@ -172,7 +173,10 @@ function EndpointSummary({ endpoint, label }: { endpoint: FlowEndpoint; label: s
         <DeviceIcon type={endpoint.device_type} aria-hidden="true" />
       </span>
       <span>
-        <small>{label}</small>
+        <small className="endpoint-label">
+          {label}
+          {endpoint.this_device && <ThisDeviceBadge compact />}
+        </small>
         <strong>{endpoint.name}</strong>
         <code>{formatEndpoint(endpoint)}</code>
       </span>

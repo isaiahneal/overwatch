@@ -31,6 +31,7 @@ func runServer(parent context.Context, cfg config.Config) error {
 		return err
 	}
 	defer store.Close()
+	store.ConfigureLocalDevice(cfg.Sensor.ID)
 	store.ConfigureDetections(cfg.Detections.Rules)
 	if err := store.ConfigureGeoIP(cfg.Enrichment.GeoIP.DatabasePath, cfg.Enrichment.GeoIP.Source); err != nil {
 		return err

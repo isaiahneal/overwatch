@@ -14,6 +14,7 @@ import { api, relativeTime } from '../lib/api';
 import { queryKeys } from '../lib/queries';
 import { Topology } from '../components/Topology';
 import { DeviceIcon } from '../components/DeviceIcon';
+import { ThisDeviceBadge } from '../components/ThisDeviceBadge';
 
 type PageName = 'overview' | 'assets' | 'flows' | 'alerts' | 'scans' | 'sensors';
 
@@ -185,7 +186,10 @@ export function Overview({
                   <DeviceIcon type={asset.device_type} aria-hidden="true" />
                 </span>
                 <span>
-                  <strong>{asset.display_name}</strong>
+                  <span className="asset-name-line">
+                    <strong>{asset.display_name}</strong>
+                    {asset.this_device && <ThisDeviceBadge compact />}
+                  </span>
                   <small>{asset.ips[0] ?? 'Address pending'}</small>
                 </span>
                 <em>{Math.round(asset.identity_confidence * 100)}%</em>

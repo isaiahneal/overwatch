@@ -24,14 +24,14 @@ paths:
         - {name: cursor, in: query, schema: {type: string}}
         - {name: q, in: query, schema: {type: string}}
       responses:
-        "200": {description: Cursor-paginated asset inventory}
+        "200": {description: Cursor-paginated asset inventory; `this_device` identifies the exact local sensor host when its sensor ID and assigned interface address both match}
   /assets/{id}:
     get:
       operationId: getAsset
       parameters:
         - {name: id, in: path, required: true, schema: {type: string}}
       responses:
-        "200": {description: Asset identity and evidence detail}
+        "200": {description: Asset identity and evidence detail, including the derived `this_device` marker}
         "404": {description: Asset not found}
   /assets/{id}/merge:
     post:
@@ -55,7 +55,7 @@ paths:
     get:
       operationId: listFlows
       responses:
-        "200": {description: Cursor-paginated flows with canonical counters, observed initiator/responder direction, asset identities, device classes, and approximate local GeoIP enrichment}
+        "200": {description: Cursor-paginated flows with canonical counters, observed initiator/responder direction, asset identities, device classes, derived `this_device` endpoint markers, and approximate local GeoIP enrichment}
   /discovery/suggestions:
     get:
       operationId: listDiscoverySuggestions

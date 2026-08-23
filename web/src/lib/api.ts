@@ -19,6 +19,7 @@ export interface Asset {
   id: string;
   display_name: string;
   device_type: string;
+  this_device: boolean;
   vendor?: string;
   identity_confidence: number;
   confidence_reason: string;
@@ -67,6 +68,7 @@ export interface FlowEndpoint {
   device_type: string;
   vendor?: string;
   local: boolean;
+  this_device: boolean;
   geo: GeoLocation;
 }
 
