@@ -2,6 +2,14 @@
 
 All notable changes to Overcast are documented here.
 
+## Unreleased
+
+- Made the HTTPS control plane listen on every IPv4 interface by default for trusted-LAN access, with persistent local certificate generation and local CLI/sensor trust.
+- Replaced phone-width desktop tables and topology crowding with readable asset and conversation cards, a condensed overview, larger touch targets, safe-area handling, and full-width mobile drawers.
+- Added passive DNS-to-IP attribution on external flow endpoints and threat-minded behavioral detections for callback cadence, destination fan-out, uncommon egress ports, encoded-looking DNS, and DNS failure bursts.
+- Added Maxine's bounded host intelligence for process privilege, suspicious executable locations, persistence changes, and Linux/macOS executable memory-map inspection without process arguments or file-content retention.
+- Removed the fixture loader from production binaries and isolated browser-test records in a dedicated PostgreSQL schema that operational services never read.
+
 ## 1.1.0 — Operational Clarity Pass — 2026-08-23
 
 - Rebuilt Asset Inventory as a dense, virtualized investigation surface with factual summaries, deterministic search/filter/sort controls, active-filter chips, semantic columns, copyable addresses, exact recency, and keyboard-selectable rows.
@@ -16,10 +24,10 @@ All notable changes to Overcast are documented here.
 
 - Breaking Go-first foundation replacing the unrecoverable 0.3.1 editable Python prototype.
 - Added normalized event contracts, PostgreSQL 18 migrations, idempotent ingestion, deterministic and reversible asset identity, bounded flow aggregation, explainable detections, retention jobs, REST/SSE APIs, authorized discovery, Go CLI, durable sensor spool, and Zeek/Suricata adapters.
-- Added a strict React console with functional inventory filters and address views, deterministic demo mode, secure defaults, CI, operations packaging, and rebuild/security/architecture documentation.
+- Added a strict React console with functional inventory filters and address views, deterministic browser-test coverage, secure defaults, CI, operations packaging, and rebuild/security/architecture documentation.
 - Added directional endpoint traces, local-only public-IP geography, real device-class icons, a traffic-backed Network Field, attached-network discovery suggestions, readable typography, and visible scanner failure detail.
 - Fixed Nmap compound-duration arguments and safely accepted Nmap's inert XML declaration; validated both a real `/32` scan and one-click attached-network discovery.
-- Validated the real macOS `en0` libpcap sensor against the non-demo control plane, including ARP/TCP/UDP flows, IPv4/IPv6 locality, initiator repair, durable spool replay, and remote endpoint identity isolation.
+- Validated the real macOS `en0` libpcap sensor against the operational control plane, including ARP/TCP/UDP flows, IPv4/IPv6 locality, initiator repair, durable spool replay, and remote endpoint identity isolation.
 - Added a sensor-scoped `This device` identity across traffic traces, the live Network Field, asset inventory, and asset detail, while retaining exact IP and port evidence beside the marker.
 - Fixed responsive Network Field icon overflow and replaced the 100-line overview pileup with six volume-ranked, unique endpoint links; the full conversation set remains available in the relationship table and Flows view.
 

@@ -18,6 +18,7 @@ WORKDIR /app
 COPY --from=go /out/overcast-server /usr/local/bin/overcast-server
 COPY --from=web /src/web/dist ./web/dist
 COPY docs/api/openapi.yaml ./docs/api/openapi.yaml
+RUN mkdir -p /app/data/tls && chown -R overcast:overcast /app/data
 USER overcast
 EXPOSE 7842
 ENTRYPOINT ["/usr/local/bin/overcast-server"]

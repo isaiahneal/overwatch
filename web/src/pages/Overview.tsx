@@ -132,6 +132,13 @@ export function Overview({
             onAction={() => navigate('flows')}
           />
           <Topology flows={flows} onSelectAsset={onSelectAsset} topN={6} compact />
+          <div className="overview-mobile-network">
+            <strong>{flows.length.toLocaleString()} observed conversations</strong>
+            <span>Open Network Field for a readable, filterable conversation list.</span>
+            <button type="button" className="secondary-button" onClick={() => navigate('flows')}>
+              Explore network traffic <ArrowUpRight aria-hidden="true" />
+            </button>
+          </div>
         </article>
 
         <article className="panel signal-panel">
@@ -152,7 +159,10 @@ export function Overview({
                 <span className={`severity-bar ${alert.severity}`} />
                 <span className="signal-copy">
                   <strong>{alert.title}</strong>
-                  <span>{alert.why}</span>
+                  <span>
+                    {alert.metadata?.analyst === 'Maxine' ? 'Maxine · ' : ''}
+                    {alert.why}
+                  </span>
                 </span>
                 <span className="signal-meta">
                   <i className={`severity-dot ${alert.severity}`} />
@@ -231,8 +241,8 @@ export function Overview({
         </article>
         <article className="panel compact-panel sensor-card">
           <PanelHeader
-            eyebrow="Telemetry health"
-            title="Sensor posture"
+            eyebrow="Maxine · hardware watch"
+            title="Host & sensor posture"
             action="Details"
             onAction={() => navigate('sensors')}
           />

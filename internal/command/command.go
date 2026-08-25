@@ -92,8 +92,6 @@ func Execute(args []string, environment Environment) int {
 		return usageError(environment, "usage: overcast server run")
 	case "sensor":
 		return runSensorCommand(ctx, environment, cfg, commandArgs, *jsonOutput)
-	case "demo":
-		return runDemoCommand(ctx, environment, cfg, commandArgs, *jsonOutput)
 	case "retention":
 		return runRetention(ctx, environment, cfg, commandArgs, *jsonOutput)
 	case "completion":
@@ -148,38 +146,6 @@ func runMigrate(ctx context.Context, environment Environment, cfg config.Config,
 	return ExitOK
 }
 
-func runDemoCommand(ctx context.Context, environment Environment, cfg config.Config, args []string, jsonOutput bool) int {
-	if len(args) != 1 || (args[0] != "load" && args[0] != "run" && args[0] != "reset") {
-		return usageError(environment, "usage: overcast demo <load|run|reset>")
-	}
-	if args[0] == "reset" {
-		if err := resetDemo(ctx, cfg); err != nil {
-			fmt.Fprintln(environment.Stderr, err)
-			return ExitUnavailable
-		}
-		fmt.Fprintln(environment.Stdout, "Deterministic demo data removed. This cannot be recovered unless reloaded.")
-		return ExitOK
-	}
-	loaded, err := loadDemo(ctx, cfg, args[0] == "run")
-	if err != nil {
-		fmt.Fprintln(environment.Stderr, err)
-		return ExitUnavailable
-	}
-	if jsonOutput {
-		writePrettyJSON(environment.Stdout, map[string]any{"loaded": loaded, "duplicate_events_ignored": 10 - loaded})
-	} else {
-		fmt.Fprintf(environment.Stdout, "Demo ready: %d new events loaded; duplicate replays were ignored.\n", loaded)
-	}
-	if args[0] == "run" {
-		fmt.Fprintln(environment.Stdout, "Opening Overcast at http://127.0.0.1:7842")
-		if err := runServer(ctx, cfg); err != nil {
-			fmt.Fprintln(environment.Stderr, err)
-			return ExitUnavailable
-		}
-	}
-	return ExitOK
-}
-
 func usageError(environment Environment, message string) int {
 	fmt.Fprintln(environment.Stderr, message)
 	return ExitUsage
@@ -203,13 +169,15 @@ Core:
   version                         Show exact build metadata
   doctor                          Inspect capture, Nmap, database, config, port, disk
   config validate                 Validate typed configuration and unknown keys
-  server run                      Run the localhost control plane and web console
+  server run                      Run the network-accessible control plane and web console
   migrate status|up               Inspect or apply PostgreSQL migrations
   retention run [--dry-run]       Apply or preview configured retention windows
   completion bash|zsh|fish        Generate shell completion
 
 Sensor:
   sensor status                   Show real capture and spool capabilities
+  sensor inspect-host             Preview Maxine's bounded host inspection locally
+  sensor run --host-only          Watch process, persistence, file, and memory metadata
   sensor run --pcap <path>        Replay a PCAP through authenticated ingestion
   sensor run --zeek <path>        Ingest Zeek JSON conn.log records
   sensor run --suricata <path>    Ingest Suricata EVE flow records
@@ -223,12 +191,7 @@ Discovery and state:
   assets split <source> --reason <text>
   flows list
   alerts list | alerts tail | alerts acknowledge|resolve|suppress <id>
-  export assets|flows
-
-Demo:
-  demo load                       Load deterministic fixtures idempotently
-  demo run                        Load fixtures and run the full local console
-  demo reset                      Remove only the deterministic demo dataset`)
+  export assets|flows`)
 }
 
 func parseDuration(value string, fallback time.Duration) time.Duration {

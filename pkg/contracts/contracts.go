@@ -10,6 +10,7 @@ const (
 	EventNetworkObservation EventKind = "network.observation"
 	EventServiceObservation EventKind = "service.observation"
 	EventSensorHealth       EventKind = "sensor.health"
+	EventHostObservation    EventKind = "host.observation"
 )
 
 type Evidence struct {
@@ -44,28 +45,48 @@ type SensorHealth struct {
 	ClockDriftMS int64   `json:"clock_drift_ms"`
 }
 
+// HostObservation contains bounded host metadata only. Process arguments and
+// file contents are deliberately excluded from the sensor contract.
+type HostObservation struct {
+	Type          string   `json:"type"`
+	Subject       string   `json:"subject"`
+	PID           int      `json:"pid,omitempty"`
+	ParentPID     int      `json:"parent_pid,omitempty"`
+	UID           int      `json:"uid,omitempty"`
+	Username      string   `json:"username,omitempty"`
+	Executable    string   `json:"executable,omitempty"`
+	Path          string   `json:"path,omitempty"`
+	SHA256        string   `json:"sha256,omitempty"`
+	Indicators    []string `json:"indicators"`
+	Coverage      []string `json:"coverage,omitempty"`
+	ProcessesSeen int      `json:"processes_seen,omitempty"`
+	FilesSeen     int      `json:"files_seen,omitempty"`
+	MemoryRegions int      `json:"memory_regions_seen,omitempty"`
+}
+
 type Event struct {
-	SchemaVersion  int            `json:"schema_version"`
-	EventID        string         `json:"event_id"`
-	IdempotencyKey string         `json:"idempotency_key"`
-	SensorID       string         `json:"sensor_id"`
-	Kind           EventKind      `json:"kind"`
-	ObservedAt     time.Time      `json:"observed_at"`
-	Interface      string         `json:"interface,omitempty"`
-	VLAN           int            `json:"vlan,omitempty"`
-	IPVersion      int            `json:"ip_version,omitempty"`
-	Transport      string         `json:"transport,omitempty"`
-	Source         Endpoint       `json:"source"`
-	Destination    Endpoint       `json:"destination"`
-	Packets        uint64         `json:"packets,omitempty"`
-	Bytes          uint64         `json:"bytes,omitempty"`
-	TCPFlags       uint16         `json:"tcp_flags,omitempty"`
-	Direction      string         `json:"direction,omitempty"`
-	Observation    string         `json:"observation_source"`
-	Service        *Service       `json:"service,omitempty"`
-	Health         *SensorHealth  `json:"health,omitempty"`
-	Evidence       []Evidence     `json:"evidence"`
-	Metadata       map[string]any `json:"metadata,omitempty"`
+	SchemaVersion  int              `json:"schema_version"`
+	EventID        string           `json:"event_id"`
+	IdempotencyKey string           `json:"idempotency_key"`
+	SensorID       string           `json:"sensor_id"`
+	Kind           EventKind        `json:"kind"`
+	ObservedAt     time.Time        `json:"observed_at"`
+	Interface      string           `json:"interface,omitempty"`
+	VLAN           int              `json:"vlan,omitempty"`
+	IPVersion      int              `json:"ip_version,omitempty"`
+	Transport      string           `json:"transport,omitempty"`
+	Source         Endpoint         `json:"source"`
+	Destination    Endpoint         `json:"destination"`
+	Packets        uint64           `json:"packets,omitempty"`
+	Bytes          uint64           `json:"bytes,omitempty"`
+	TCPFlags       uint16           `json:"tcp_flags,omitempty"`
+	Direction      string           `json:"direction,omitempty"`
+	Observation    string           `json:"observation_source"`
+	Service        *Service         `json:"service,omitempty"`
+	Health         *SensorHealth    `json:"health,omitempty"`
+	Host           *HostObservation `json:"host,omitempty"`
+	Evidence       []Evidence       `json:"evidence"`
+	Metadata       map[string]any   `json:"metadata,omitempty"`
 }
 
 type Asset struct {
@@ -134,6 +155,7 @@ type FlowEndpoint struct {
 	DeviceType string      `json:"device_type"`
 	ThisDevice bool        `json:"this_device"`
 	Vendor     string      `json:"vendor,omitempty"`
+	Domains    []string    `json:"domains"`
 	Local      bool        `json:"local"`
 	Geo        GeoLocation `json:"geo"`
 }
@@ -231,16 +253,22 @@ type Summary struct {
 }
 
 type Sensor struct {
-	ID            string     `json:"id"`
-	Name          string     `json:"name"`
-	Version       string     `json:"version"`
-	Host          string     `json:"host"`
-	CaptureState  string     `json:"capture_state"`
-	LastHeartbeat *time.Time `json:"last_heartbeat,omitempty"`
-	PacketRate    float64    `json:"packet_rate"`
-	PacketDrops   uint64     `json:"packet_drops"`
-	SpoolBytes    int64      `json:"spool_bytes"`
-	ClockDriftMS  int64      `json:"clock_drift_ms"`
+	ID                         string     `json:"id"`
+	Name                       string     `json:"name"`
+	Version                    string     `json:"version"`
+	Host                       string     `json:"host"`
+	CaptureState               string     `json:"capture_state"`
+	LastHeartbeat              *time.Time `json:"last_heartbeat,omitempty"`
+	PacketRate                 float64    `json:"packet_rate"`
+	PacketDrops                uint64     `json:"packet_drops"`
+	SpoolBytes                 int64      `json:"spool_bytes"`
+	ClockDriftMS               int64      `json:"clock_drift_ms"`
+	HostMonitorState           string     `json:"host_monitor_state"`
+	LastHostScan               *time.Time `json:"last_host_scan,omitempty"`
+	HostProcessesInspected     int        `json:"host_processes_inspected"`
+	HostFilesInspected         int        `json:"host_files_inspected"`
+	HostMemoryRegionsInspected int        `json:"host_memory_regions_inspected"`
+	HostCoverage               []string   `json:"host_coverage"`
 }
 
 type Page[T any] struct {

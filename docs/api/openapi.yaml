@@ -2,9 +2,9 @@ openapi: 3.1.0
 info:
   title: Overcast API
   version: 1.1.0
-  description: Local-first network asset intelligence and observability API.
+  description: Local-first network, endpoint, and host-behavior intelligence API.
 servers:
-  - url: http://127.0.0.1:7842/api/v1
+  - url: https://127.0.0.1:7842/api/v1
 paths:
   /version:
     get:
@@ -55,7 +55,7 @@ paths:
     get:
       operationId: listFlows
       responses:
-        "200": {description: Cursor-paginated flows with canonical counters, observed initiator/responder direction, asset identities, device classes, derived `this_device` endpoint markers, and approximate local GeoIP enrichment}
+        "200": {description: Cursor-paginated flows with canonical counters, observed initiator/responder direction, asset identities, passive-DNS domain attribution, device classes, derived `this_device` endpoint markers, and approximate local GeoIP enrichment}
   /discovery/suggestions:
     get:
       operationId: listDiscoverySuggestions
@@ -66,7 +66,7 @@ paths:
     get:
       operationId: listAlerts
       responses:
-        "200": {description: Explainable alerts}
+        "200": {description: Explainable alerts with confidence, evidence, recommendations, and optional Maxine threat-lens metadata}
   /alerts/{id}/{action}:
     post:
       operationId: updateAlert
@@ -90,7 +90,7 @@ paths:
       operationId: ingestEvent
       security: [{sensorBearer: []}]
       responses:
-        "202": {description: Validated event ingested idempotently}
+        "202": {description: Validated network, service, sensor-health, or bounded host-metadata event ingested idempotently}
         "401": {description: Sensor authentication failed}
         "422": {description: Event quarantined}
   /events/stream:
@@ -102,7 +102,7 @@ paths:
     get:
       operationId: listSensors
       responses:
-        "200": {description: Sensor health and compatibility state}
+        "200": {description: Sensor packet health plus explicit host process, file, and memory-map coverage state}
 components:
   securitySchemes:
     sensorBearer:

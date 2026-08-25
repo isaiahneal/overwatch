@@ -16,6 +16,7 @@ import (
 	"github.com/isaiahneal/overcast/internal/config"
 	"github.com/isaiahneal/overcast/internal/events"
 	"github.com/isaiahneal/overcast/internal/flows"
+	"github.com/isaiahneal/overcast/internal/hostintel"
 	clientpackage "github.com/isaiahneal/overcast/internal/sensor"
 	"github.com/isaiahneal/overcast/internal/spool"
 	"github.com/isaiahneal/overcast/pkg/contracts"
@@ -23,7 +24,7 @@ import (
 
 func runSensorCommand(parent context.Context, environment Environment, cfg config.Config, args []string, jsonOutput bool) int {
 	if len(args) == 0 {
-		return usageError(environment, "usage: overcast sensor <status|run>")
+		return usageError(environment, "usage: overcast sensor <status|inspect-host|run>")
 	}
 	switch args[0] {
 	case "status":
@@ -38,17 +39,33 @@ func runSensorCommand(parent context.Context, environment Environment, cfg confi
 			fmt.Fprintln(environment.Stderr, err)
 			return ExitUnavailable
 		}
-		result := map[string]any{"sensor_id": cfg.Sensor.ID, "capability": capability, "spool": stats}
+		result := map[string]any{"sensor_id": cfg.Sensor.ID, "capability": capability, "spool": stats, "host_intelligence": map[string]any{"enabled": cfg.HostIntelligence.Enabled, "interval": cfg.HostIntelligence.Interval.Value().String(), "max_processes": cfg.HostIntelligence.MaxProcesses, "max_files": cfg.HostIntelligence.MaxFiles}}
 		if jsonOutput {
 			writePrettyJSON(environment.Stdout, result)
 		} else {
-			fmt.Fprintf(environment.Stdout, "Sensor: %s\nBackend: %s\nLive capture: %v\nInterfaces: %v\nSpool: %d events, %d/%d bytes\nDiagnostic: %s\n", cfg.Sensor.ID, capability.Backend, capability.Available, capability.Interfaces, stats.Events, stats.Bytes, stats.MaxBytes, capability.Diagnostic)
+			fmt.Fprintf(environment.Stdout, "Sensor: %s\nBackend: %s\nLive capture: %v\nInterfaces: %v\nHost intelligence: %v (%s interval)\nSpool: %d events, %d/%d bytes\nDiagnostic: %s\n", cfg.Sensor.ID, capability.Backend, capability.Available, capability.Interfaces, cfg.HostIntelligence.Enabled, cfg.HostIntelligence.Interval.Value(), stats.Events, stats.Bytes, stats.MaxBytes, capability.Diagnostic)
+		}
+		return ExitOK
+	case "inspect-host":
+		snapshot, err := hostintel.Inspect(parent, hostOptions(cfg))
+		if err != nil {
+			fmt.Fprintln(environment.Stderr, err)
+			return ExitUnavailable
+		}
+		events := hostintel.Events(cfg.Sensor.ID, snapshot, nil)
+		if jsonOutput {
+			writePrettyJSON(environment.Stdout, map[string]any{"snapshot": snapshot, "events": events})
+		} else {
+			fmt.Fprintf(environment.Stdout, "Maxine host inspection: %d processes, %d files, %d memory regions, %d behavior signals.\n", len(snapshot.Processes), len(snapshot.Files), snapshot.MemoryRegions, len(events)-1)
+			if snapshot.PartialReason != "" {
+				fmt.Fprintf(environment.Stdout, "Partial coverage: %s\n", snapshot.PartialReason)
+			}
 		}
 		return ExitOK
 	case "run":
 		return runSensor(parent, environment, cfg, args[1:], jsonOutput)
 	default:
-		return usageError(environment, "usage: overcast sensor <status|run>")
+		return usageError(environment, "usage: overcast sensor <status|inspect-host|run>")
 	}
 }
 
@@ -59,6 +76,8 @@ func runSensor(parent context.Context, environment Environment, cfg config.Confi
 	zeekPath := flags.String("zeek", "", "ingest a Zeek JSON conn.log fixture or export")
 	suricataPath := flags.String("suricata", "", "ingest a Suricata EVE JSON flow fixture or export")
 	interfaceName := flags.String("interface", cfg.Capture.Interface, "capture interface")
+	hostOnly := flags.Bool("host-only", false, "run host intelligence without packet capture")
+	noHostMonitor := flags.Bool("no-host-monitor", false, "disable host intelligence for this sensor run")
 	if err := flags.Parse(args); err != nil {
 		return ExitUsage
 	}
@@ -69,7 +88,12 @@ func runSensor(parent context.Context, environment Environment, cfg config.Confi
 		fmt.Fprintln(environment.Stderr, err)
 		return ExitUnavailable
 	}
-	client := clientpackage.Client{BaseURL: cfg.Sensor.ControlPlaneURL, Token: os.Getenv("OVERCAST_SENSOR_TOKEN")}
+	httpClient, err := controlPlaneHTTPClient(cfg, 15*time.Second)
+	if err != nil {
+		fmt.Fprintln(environment.Stderr, err)
+		return ExitUnavailable
+	}
+	client := clientpackage.Client{BaseURL: cfg.Sensor.ControlPlaneURL, Token: os.Getenv("OVERCAST_SENSOR_TOKEN"), HTTP: httpClient}
 	replayed, replayErr := sensorSpool.Replay(ctx, func(ctx context.Context, event contracts.Event) error {
 		return client.SendWithRetry(ctx, event, 2)
 	})
@@ -89,6 +113,20 @@ func runSensor(parent context.Context, environment Environment, cfg config.Confi
 			}
 		}
 		return nil
+	}
+	if *hostOnly {
+		if *pcapPath != "" || *zeekPath != "" || *suricataPath != "" || *interfaceName != "" {
+			return usageError(environment, "sensor run --host-only cannot be combined with network inputs")
+		}
+		if *noHostMonitor || !cfg.HostIntelligence.Enabled {
+			return usageError(environment, "host intelligence is disabled")
+		}
+		if err := watchHost(ctx, cfg, emit, func(err error) { fmt.Fprintln(environment.Stderr, err) }); err != nil && !errors.Is(err, context.Canceled) {
+			fmt.Fprintln(environment.Stderr, err)
+			return ExitUnavailable
+		}
+		fmt.Fprintln(environment.Stdout, "Host intelligence stopped cleanly; pending events remain in the durable spool.")
+		return ExitOK
 	}
 	aggregator, err := flows.New(cfg.Sensor.QueueCapacity, 30*time.Second, 5*time.Minute)
 	if err != nil {
@@ -171,7 +209,16 @@ func runSensor(parent context.Context, environment Environment, cfg config.Confi
 		return ExitOK
 	}
 	backend := capture.NewLiveBackend()
+	hostContext, stopHost := context.WithCancel(ctx)
+	if cfg.HostIntelligence.Enabled && !*noHostMonitor {
+		go func() {
+			if hostErr := watchHost(hostContext, cfg, emit, func(err error) { fmt.Fprintln(environment.Stderr, err) }); hostErr != nil && !errors.Is(hostErr, context.Canceled) {
+				fmt.Fprintln(environment.Stderr, "host intelligence:", hostErr)
+			}
+		}()
+	}
 	err = backend.Capture(ctx, capture.LiveOptions{DecodeOptions: decodeOptions, SnapshotLength: 65535, ReadTimeout: time.Second}, aggregate)
+	stopHost()
 	if err != nil && !errors.Is(err, context.Canceled) {
 		fmt.Fprintln(environment.Stderr, err)
 		return ExitUnavailable
@@ -182,6 +229,39 @@ func runSensor(parent context.Context, environment Environment, cfg config.Confi
 	}
 	fmt.Fprintln(environment.Stdout, "Sensor stopped cleanly; pending events remain in the durable spool.")
 	return ExitOK
+}
+
+func hostOptions(cfg config.Config) hostintel.Options {
+	return hostintel.Options{WatchPaths: cfg.HostIntelligence.WatchPaths, MaxProcesses: cfg.HostIntelligence.MaxProcesses, MaxFiles: cfg.HostIntelligence.MaxFiles, HashMaxBytes: cfg.HostIntelligence.HashMaxBytes}
+}
+
+func watchHost(ctx context.Context, cfg config.Config, emit func(contracts.Event) error, report func(error)) error {
+	interval := cfg.HostIntelligence.Interval.Value()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	var previous *hostintel.Snapshot
+	for {
+		snapshot, err := hostintel.Inspect(ctx, hostOptions(cfg))
+		if err != nil {
+			report(fmt.Errorf("bounded host inspection failed: %w", err))
+			coverage := hostintel.Events(cfg.Sensor.ID, snapshot, nil)[0]
+			if emitErr := emit(coverage); emitErr != nil {
+				return emitErr
+			}
+		} else {
+			for _, event := range hostintel.Events(cfg.Sensor.ID, snapshot, previous) {
+				if err := emit(event); err != nil {
+					return err
+				}
+			}
+			previous = &snapshot
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }
 
 func replayAdapter(path string, parse func([]byte) (contracts.Event, error), emit func(contracts.Event) error) (int, error) {

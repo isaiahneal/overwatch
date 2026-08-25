@@ -50,6 +50,9 @@ func (s *Store) Ingest(ctx context.Context, event contracts.Event) (storage.Inge
 		}
 		return storage.IngestResult{Duplicate: true}, nil
 	}
+	if err := ingestDomainEvidence(ctx, tx, event); err != nil {
+		return storage.IngestResult{}, err
+	}
 
 	if event.Kind == contracts.EventSensorHealth {
 		if err := s.ingestHealth(ctx, tx, event); err != nil {
@@ -60,6 +63,17 @@ func (s *Store) Ingest(ctx context.Context, event contracts.Event) (storage.Inge
 		}
 		return storage.IngestResult{}, nil
 	}
+	if event.Kind == contracts.EventHostObservation {
+		result := storage.IngestResult{}
+		result.AlertID, err = s.ingestHostIntelligence(ctx, tx, event)
+		if err != nil {
+			return storage.IngestResult{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return storage.IngestResult{}, fmt.Errorf("commit host observation: %w", err)
+		}
+		return result, nil
+	}
 	if !sourceRepresentsAsset(event) {
 		result := storage.IngestResult{}
 		if event.Source.IP != "" && event.Destination.IP != "" && event.Transport != "" {
@@ -67,6 +81,10 @@ func (s *Store) Ingest(ctx context.Context, event contracts.Event) (storage.Inge
 			if err != nil {
 				return storage.IngestResult{}, err
 			}
+		}
+		result.AlertID, err = s.ingestNetworkIntelligence(ctx, tx, event, "", result.FlowID)
+		if err != nil {
+			return storage.IngestResult{}, err
 		}
 		if err := tx.Commit(ctx); err != nil {
 			return storage.IngestResult{}, fmt.Errorf("commit external observation: %w", err)
@@ -112,6 +130,13 @@ func (s *Store) Ingest(ctx context.Context, event contracts.Event) (storage.Inge
 				return storage.IngestResult{}, err
 			}
 		}
+	}
+	intelligenceAlertID, err := s.ingestNetworkIntelligence(ctx, tx, event, assetID, result.FlowID)
+	if err != nil {
+		return storage.IngestResult{}, err
+	}
+	if intelligenceAlertID != "" {
+		result.AlertID = intelligenceAlertID
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return storage.IngestResult{}, fmt.Errorf("commit ingestion: %w", err)
@@ -273,12 +298,20 @@ func upsertService(ctx context.Context, tx pgx.Tx, assetID string, event contrac
 }
 
 func upsertDetection(ctx context.Context, tx pgx.Tx, ruleID, title, severity string, confidence float64, assetID, why, recommendation string, evidence []contracts.Evidence, dedupKey string, occurredAt time.Time) (string, error) {
+	return upsertDetectionWithMetadata(ctx, tx, ruleID, title, severity, confidence, assetID, why, recommendation, evidence, nil, dedupKey, occurredAt)
+}
+
+func upsertDetectionWithMetadata(ctx context.Context, tx pgx.Tx, ruleID, title, severity string, confidence float64, assetID, why, recommendation string, evidence []contracts.Evidence, metadata map[string]any, dedupKey string, occurredAt time.Time) (string, error) {
 	detectionID, alertID := ids.New(), ids.New()
 	evidenceJSON, _ := json.Marshal(evidence)
-	err := tx.QueryRow(ctx, `INSERT INTO detections(id,rule_id,asset_id,title,severity,confidence,why,recommendation,evidence,dedup_key,first_occurrence,last_occurrence)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)
-		ON CONFLICT(dedup_key) DO UPDATE SET last_occurrence=GREATEST(detections.last_occurrence,EXCLUDED.last_occurrence),occurrence_count=detections.occurrence_count+1,evidence=EXCLUDED.evidence
-		RETURNING id`, detectionID, ruleID, nullString(assetID), title, severity, confidence, why, recommendation, evidenceJSON, dedupKey, occurredAt).Scan(&detectionID)
+	metadataJSON, _ := json.Marshal(metadata)
+	if metadata == nil {
+		metadataJSON = []byte("{}")
+	}
+	err := tx.QueryRow(ctx, `INSERT INTO detections(id,rule_id,asset_id,title,severity,confidence,why,recommendation,evidence,metadata,dedup_key,first_occurrence,last_occurrence)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12)
+		ON CONFLICT(dedup_key) DO UPDATE SET last_occurrence=GREATEST(detections.last_occurrence,EXCLUDED.last_occurrence),occurrence_count=detections.occurrence_count+1,evidence=EXCLUDED.evidence,metadata=EXCLUDED.metadata,why=EXCLUDED.why,recommendation=EXCLUDED.recommendation,confidence=EXCLUDED.confidence
+		RETURNING id`, detectionID, ruleID, nullString(assetID), title, severity, confidence, why, recommendation, evidenceJSON, metadataJSON, dedupKey, occurredAt).Scan(&detectionID)
 	if err != nil {
 		return "", fmt.Errorf("upsert detection: %w", err)
 	}

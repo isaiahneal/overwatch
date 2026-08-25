@@ -83,7 +83,7 @@ export function AssetsPage({ onSelectAsset, selectedAssetID }: AssetsPageProps) 
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 66,
+    estimateSize: () => 74,
     overscan: 10,
   });
 

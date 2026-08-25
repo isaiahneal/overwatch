@@ -16,9 +16,12 @@ These are release boundaries, not hidden production claims.
 5. High-volume PostgreSQL tables are indexed and retained but not time
    partitioned. Database ingestion is transactional per aggregate event, not a
    tuned COPY/batch writer.
-6. Deterministic detections cover new assets, IP conflicts, new services, and
-   sensor packet drops. Behavioral rolling baselines and the broader detector
-   catalog are not implemented.
+6. Deterministic detections cover new assets, IP conflicts, new services,
+   sensor packet drops, suspicious egress ports, callback cadence, destination
+   fan-out, DNS shape/failures, privilege mismatches, suspicious executables,
+   persistence changes, and executable memory mappings. Per-asset learned
+   baselines, allowlists, signer reputation, and actor attribution remain
+   incomplete.
 7. Manual merge/split is reversible and audited through API/CLI, but candidate
    scoring, a UI merge workbench, arbitrary observation reassignment, vendor/OUI
    enrichment, and full classification are incomplete.
@@ -37,3 +40,8 @@ These are release boundaries, not hidden production claims.
 12. CI is defined but was not executed by a remote CI provider in this local
     rebuild. Docker image build and service activation must be revalidated on a
     clean Linux host.
+13. Host inspection is intentionally bounded. macOS samples a small number of
+    eligible processes with `vmmap`; Linux reads accessible `/proc` maps. OS
+    permissions, protected processes, normal JIT regions, configured path caps,
+    and scan intervals create explicit visibility gaps. Overcast retains no
+    process arguments or file contents.

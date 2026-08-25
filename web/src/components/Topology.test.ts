@@ -13,6 +13,7 @@ function endpoint(ip: string, thisDevice = false): FlowEndpoint {
     port: 443,
     name: ip,
     device_type: thisDevice ? 'computer' : 'external',
+    domains: [],
     local: thisDevice,
     this_device: thisDevice,
     geo: { scope: thisDevice ? 'local' : 'external', approximate: true, database_available: true },

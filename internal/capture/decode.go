@@ -135,13 +135,39 @@ func Decode(data []byte, observedAt time.Time, options DecodeOptions) (contracts
 		event.Metadata["dns_response"] = dns.QR
 		event.Metadata["dns_response_code"] = dns.ResponseCode.String()
 		if len(dns.Questions) > 0 {
-			name := strings.TrimSuffix(string(dns.Questions[0].Name), ".")
-			if options.RedactDomains {
-				hash := sha256.Sum256([]byte(strings.ToLower(name)))
-				name = "sha256:" + hex.EncodeToString(hash[:8])
-			}
+			name := privacyDomain(string(dns.Questions[0].Name), options.RedactDomains)
 			event.Metadata["dns_question"] = name
 			event.Metadata["dns_question_type"] = dns.Questions[0].Type.String()
+		}
+		if dns.QR && !options.RedactDomains {
+			resolutions := make([]map[string]any, 0, len(dns.Answers))
+			question := ""
+			if len(dns.Questions) > 0 {
+				question = privacyDomain(string(dns.Questions[0].Name), false)
+			}
+			for _, answer := range dns.Answers {
+				if answer.Type != layers.DNSTypeA && answer.Type != layers.DNSTypeAAAA {
+					continue
+				}
+				address := answer.IP.String()
+				if net.ParseIP(address) == nil {
+					continue
+				}
+				domain := privacyDomain(string(answer.Name), false)
+				if domain == "" {
+					domain = question
+				}
+				if domain == "" {
+					continue
+				}
+				resolutions = append(resolutions, map[string]any{"domain": domain, "address": address, "ttl": answer.TTL})
+				if question != "" && question != domain {
+					resolutions = append(resolutions, map[string]any{"domain": question, "address": address, "ttl": answer.TTL})
+				}
+			}
+			if len(resolutions) > 0 {
+				event.Metadata["dns_resolutions"] = resolutions
+			}
 		}
 	}
 	if dhcpLayer := packet.Layer(layers.LayerTypeDHCPv4); dhcpLayer != nil {
@@ -165,6 +191,18 @@ func Decode(data []byte, observedAt time.Time, options DecodeOptions) (contracts
 	}
 	event.Direction = classifyDirection(event.Source.IP, event.Destination.IP, options.LocalAddresses)
 	return event, true
+}
+
+func privacyDomain(value string, redact bool) string {
+	name := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(value)), ".")
+	if name == "" {
+		return ""
+	}
+	if redact {
+		hash := sha256.Sum256([]byte(name))
+		return "sha256:" + hex.EncodeToString(hash[:8])
+	}
+	return name
 }
 
 func classifyDirection(source, destination string, localAddresses []string) string {

@@ -26,6 +26,15 @@ cd .. && go run ./cmd/overcast server run
 Check `/healthz`, then `/readyz`. Health proves process liveness; readiness also
 queries PostgreSQL.
 
+## Browser reports an HTTPS certificate warning
+
+The first server start creates a local certificate in `data/tls`. Trust only the
+public `overcast.crt` on operator devices, or configure a certificate/key pair
+issued by a CA those devices already trust. Never distribute the private
+`overcast.key`. A hostname or LAN-address mismatch means the host identity
+changed after generation; replace both generated files together and restart to
+generate current subject alternative names.
+
 ## PostgreSQL connection fails
 
 - Confirm the container is healthy and port 54329 is not occupied.
@@ -56,7 +65,8 @@ newest evidence and stops capture rather than deleting older evidence.
 The CIDR must be syntactically valid, wholly inside an enabled configured scope,
 private/link-local as permitted, and at most 4096 targets. Loopback is not in the
 default allowlist. Public targets are denied even with a `thorough` profile.
-Check Nmap availability with `doctor`; the demo does not imply a real scan ran.
+Check Nmap availability with `doctor`; passive observations do not imply a real
+scan ran.
 
 ## Scan cancellation
 
@@ -71,9 +81,3 @@ a security defect—not an expected cleanup step.
 client omitted `Content-Type: application/json`. Use the typed UI/CLI client or
 send a same-origin JSON request. Do not disable the guard to make a cross-site
 integration work.
-
-## Demo cleanup
-
-`overcast demo reset` deletes only the deterministic sensor ID and its derived
-asset/flow/alert data. It prints that the removal is not recoverable except by
-reloading. It is not a general reset and never drops a database/schema/volume.

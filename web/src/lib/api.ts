@@ -69,6 +69,7 @@ export interface FlowEndpoint {
   name: string;
   device_type: string;
   vendor?: string;
+  domains: string[];
   local: boolean;
   this_device: boolean;
   geo: GeoLocation;
@@ -108,6 +109,16 @@ export interface Alert {
   first_occurrence: string;
   last_occurrence: string;
   occurrence_count: number;
+  metadata?: {
+    analyst?: string;
+    surface?: string;
+    threat_lens?: string;
+    subject?: string;
+    indicators?: string[];
+    pid?: number;
+    uid?: number;
+    sensor_id?: string;
+  };
 }
 
 export interface ScanRun {
@@ -141,6 +152,12 @@ export interface Sensor {
   packet_drops: number;
   spool_bytes: number;
   clock_drift_ms: number;
+  host_monitor_state: 'unknown' | 'running' | 'partial' | 'unavailable' | 'stopped';
+  last_host_scan?: string;
+  host_processes_inspected: number;
+  host_files_inspected: number;
+  host_memory_regions_inspected: number;
+  host_coverage: string[];
 }
 
 export interface Summary {

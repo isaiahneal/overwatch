@@ -11,6 +11,7 @@ enforced product boundary rather than a settings slogan.
   identifier with `privacy.redact_domains`.
 - HTTP host/user-agent parsing is disabled and not implemented in this release.
 - No cloud telemetry and no external AI provider.
+- No process arguments, process environments, file contents, or memory contents.
 - Control plane and PostgreSQL are local.
 - Observations retain 30 days, flows 14 days, and audit history 365 days by
   default. All windows are typed and bounded.
@@ -20,8 +21,8 @@ enforced product boundary rather than a settings slogan.
   not transmitted to DB-IP, MaxMind, or another hosted lookup API.
 
 The Settings page shows the effective redacted configuration. `overcast --json
-config validate` shows the complete effective
-configuration without database credentials or sensor token hashes.
+config validate` shows the effective configuration without database credentials,
+sensor token hashes, or configured host watch paths.
 
 ## What is stored
 
@@ -30,6 +31,12 @@ addresses, ports, transport, VLAN, counters, flags, direction, hostname, bounded
 DNS/discovery metadata, source attribution, evidence, and confidence. Derived
 tables store asset identity links, flows, services, scan history, detections,
 alert transitions, and audits.
+
+Host observations can include usernames/UIDs, PIDs, executable and watched-file
+paths, file SHA-256 values, indicator names, bounded inspection counts, and
+coverage notes. Passive domain attribution stores the observed domain/IP pair,
+sensor, confidence, and first/last observation. Enabling domain redaction keeps
+hashed DNS questions but deliberately prevents cleartext endpoint attribution.
 
 City/region/country labels and coordinates are derived data and are explicitly
 marked approximate. VPNs, carrier networks, proxies, CDNs, and anycast can make

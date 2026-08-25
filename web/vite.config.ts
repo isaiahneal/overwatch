@@ -4,18 +4,18 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   plugins: [react()],
   server: {
-    host: '127.0.0.1',
+    host: '0.0.0.0',
     port: 5173,
     strictPort: true,
     proxy: {
-      '/api': 'http://127.0.0.1:7842',
-      '/healthz': 'http://127.0.0.1:7842',
-      '/readyz': 'http://127.0.0.1:7842',
-      '/metrics': 'http://127.0.0.1:7842',
+      '/api': { target: 'https://127.0.0.1:7842', secure: false },
+      '/healthz': { target: 'https://127.0.0.1:7842', secure: false },
+      '/readyz': { target: 'https://127.0.0.1:7842', secure: false },
+      '/metrics': { target: 'https://127.0.0.1:7842', secure: false },
     },
   },
   build: {
     target: 'es2022',
-    sourcemap: true,
+    sourcemap: false,
   },
 });

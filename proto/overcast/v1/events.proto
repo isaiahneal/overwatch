@@ -33,6 +33,24 @@ message NormalizedEventV1 {
   google.protobuf.Struct metadata = 19;
   Service service = 20;
   SensorHealth health = 21;
+  HostObservation host = 22;
+}
+
+message HostObservation {
+  string type = 1;
+  string subject = 2;
+  int32 pid = 3;
+  int32 parent_pid = 4;
+  int32 uid = 5;
+  string username = 6;
+  string executable = 7;
+  string path = 8;
+  string sha256 = 9;
+  repeated string indicators = 10;
+  repeated string coverage = 11;
+  uint32 processes_seen = 12;
+  uint32 files_seen = 13;
+  uint32 memory_regions_seen = 14;
 }
 
 message Endpoint {

@@ -61,6 +61,19 @@ export function App() {
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
+  useEffect(() => {
+    if (!mobileNav) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileNav(false);
+    };
+    document.body.classList.add('mobile-nav-open');
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.classList.remove('mobile-nav-open');
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [mobileNav]);
+
   const navigate = (next: Page, params?: Record<string, string>) => {
     const nextRoute = { page: next, params: new URLSearchParams(params) };
     setRouteHash(nextRoute);
@@ -95,7 +108,7 @@ export function App() {
     <div className="app-shell">
       <div className="ambient ambient-one" />
       <div className="ambient ambient-two" />
-      <aside className={`sidebar ${mobileNav ? 'open' : ''}`}>
+      <aside id="primary-navigation" className={`sidebar ${mobileNav ? 'open' : ''}`}>
         <div className="brand">
           <span className="brand-mark">
             <CloudFog aria-hidden="true" />
@@ -151,8 +164,8 @@ export function App() {
         <footer>
           <span className="operator-avatar">IN</span>
           <span>
-            <strong>Local operator</strong>
-            <small>localhost only</small>
+            <strong>Network operator</strong>
+            <small>private network</small>
           </span>
           <Command aria-hidden="true" />
         </footer>
@@ -172,6 +185,8 @@ export function App() {
             className="mobile-menu"
             onClick={() => setMobileNav(true)}
             aria-label="Open navigation"
+            aria-controls="primary-navigation"
+            aria-expanded={mobileNav}
           >
             <Menu />
           </button>

@@ -20,9 +20,9 @@ export function SensorsPage() {
   return (
     <div className="page-stack">
       <PageIntro
-        eyebrow="Capture plane"
+        eyebrow="Maxine · hardware watch"
         title="Sensors"
-        detail="Privilege, packet health, clock drift, and spool pressure are explicit—never inferred from silence."
+        detail="Packet health, process privilege, persistence paths, and available memory coverage are explicit—never inferred from silence."
       />
       {sensors.isError && <InlineError message={sensors.error.message} />}
       <section className="sensor-grid">
@@ -75,10 +75,43 @@ export function SensorsPage() {
                   <strong>{sensor.clock_drift_ms} ms</strong> clock drift
                 </span>
               </div>
+              <div>
+                <ShieldCheck aria-hidden="true" />
+                <span>
+                  <strong>{sensor.host_monitor_state}</strong> Maxine host watch
+                </span>
+              </div>
+              <div>
+                <HardDrive aria-hidden="true" />
+                <span>
+                  <strong>{sensor.host_files_inspected.toLocaleString()}</strong> files inspected
+                </span>
+              </div>
+              <div>
+                <TerminalSquare aria-hidden="true" />
+                <span>
+                  <strong>{sensor.host_processes_inspected.toLocaleString()}</strong> processes
+                  inspected
+                </span>
+              </div>
+              <div>
+                <Waves aria-hidden="true" />
+                <span>
+                  <strong>{sensor.host_memory_regions_inspected.toLocaleString()}</strong> memory
+                  regions inspected
+                </span>
+              </div>
             </div>
+            {sensor.host_coverage.length > 0 && (
+              <div className="host-coverage">
+                <strong>Current coverage</strong>
+                <span>{sensor.host_coverage.join(' · ')}</span>
+              </div>
+            )}
             <footer>
               Last heartbeat{' '}
-              {sensor.last_heartbeat ? relativeTime(sensor.last_heartbeat) : 'not yet observed'} ·
+              {sensor.last_heartbeat ? relativeTime(sensor.last_heartbeat) : 'not yet observed'} ·{' '}
+              {sensor.last_host_scan ? `host scan ${relativeTime(sensor.last_host_scan)} · ` : ''}
               version {sensor.version || 'not reported'}
             </footer>
           </article>

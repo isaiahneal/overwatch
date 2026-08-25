@@ -396,6 +396,14 @@ function ConversationList({
                     <CopyValue value={formatEndpoint(flow.responder)} />
                   </div>
                   <div>
+                    <span>Observed remote domains</span>
+                    <strong>
+                      {[...new Set([...flow.initiator.domains, ...flow.responder.domains])].join(
+                        ', ',
+                      ) || 'No passive DNS evidence'}
+                    </strong>
+                  </div>
+                  <div>
                     <span>First observed</span>
                     <strong>{exactTime(flow.first_seen)}</strong>
                   </div>
@@ -452,6 +460,9 @@ function EndpointSummary({ endpoint }: { endpoint: FlowEndpoint }) {
       <span>
         <strong>{endpointLabel(endpoint)}</strong>
         <code title={endpoint.ip}>{formatEndpoint(endpoint)}</code>
+        {!endpoint.local && endpoint.domains.length === 0 && (
+          <small className="domain-evidence-missing">No observed DNS</small>
+        )}
         {endpoint.this_device && <ThisDeviceBadge compact />}
       </span>
     </span>

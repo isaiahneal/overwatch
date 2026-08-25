@@ -9,8 +9,12 @@ test('dashboard renders live evidence without console errors', async ({ page }) 
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Your network, resolved.' })).toBeVisible();
   await expect(page.getByRole('button', { name: /Active assets/ })).toBeVisible();
-  await expect(page.getByLabel('Observed endpoint traffic graph')).toBeVisible();
-  await expect(page.locator('.field-node').first()).toBeVisible();
+  if ((page.viewportSize()?.width ?? 0) <= 740) {
+    await expect(page.locator('.overview-mobile-network')).toBeVisible();
+  } else {
+    await expect(page.getByLabel('Observed endpoint traffic graph')).toBeVisible();
+    await expect(page.locator('.field-node').first()).toBeVisible();
+  }
   expect(browserErrors).toEqual([]);
 });
 
@@ -225,12 +229,28 @@ test('visual evidence set covers operational workflows', async ({ page }, testIn
     path: '../output/playwright/network-narrow-fallback-390x844.png',
     fullPage: true,
   });
+
+  await page.goto('/');
+  await expect(page.locator('.overview-mobile-network')).toBeVisible();
+  await page.screenshot({
+    path: '../output/playwright/overview-mobile-390x844.png',
+    fullPage: true,
+  });
+
+  await page.goto('/#assets');
+  await expect(page.locator('.inventory-row').first()).toBeVisible();
+  await page.screenshot({
+    path: '../output/playwright/asset-inventory-mobile-390x844.png',
+    fullPage: true,
+  });
 });
 
 async function waitForOperationalContent(page: Page, route: string) {
   if (route.includes('assets')) await expect(page.locator('.inventory-row').first()).toBeVisible();
   if (route.includes('flows') && (page.viewportSize()?.width ?? 0) <= 740) {
     await expect(page.getByText('Graph condensed at this width')).toBeVisible();
+  } else if (route === '/' && (page.viewportSize()?.width ?? 0) <= 740) {
+    await expect(page.locator('.overview-mobile-network')).toBeVisible();
   } else if (route.includes('flows') || route === '/') {
     await expect(page.locator('.field-node').first()).toBeVisible();
   }

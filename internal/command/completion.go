@@ -11,15 +11,15 @@ func runCompletion(environment Environment, args []string) int {
 	case "bash":
 		script = `# bash completion for Overcast
 _overcast_complete() {
-  local commands="version doctor config server sensor scan scans assets flows alerts export demo migrate retention completion help"
+  local commands="version doctor config server sensor scan scans assets flows alerts export migrate retention completion help"
   COMPREPLY=($(compgen -W "$commands" -- "${COMP_WORDS[COMP_CWORD]}"))
 }
 complete -F _overcast_complete overcast`
 	case "zsh":
 		script = `#compdef overcast
-_arguments '1:command:(version doctor config server sensor scan scans assets flows alerts export demo migrate retention completion help)' '*::argument:->args'`
+_arguments '1:command:(version doctor config server sensor scan scans assets flows alerts export migrate retention completion help)' '*::argument:->args'`
 	case "fish":
-		script = `complete -c overcast -f -n '__fish_use_subcommand' -a 'version doctor config server sensor scan scans assets flows alerts export demo migrate retention completion help'`
+		script = `complete -c overcast -f -n '__fish_use_subcommand' -a 'version doctor config server sensor scan scans assets flows alerts export migrate retention completion help'`
 	default:
 		return usageError(environment, "usage: overcast completion <bash|zsh|fish>")
 	}

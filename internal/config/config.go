@@ -43,11 +43,14 @@ type Config struct {
 	AI               AI                     `yaml:"ai" json:"ai"`
 	Adapters         Adapters               `yaml:"adapters" json:"adapters"`
 	Enrichment       Enrichment             `yaml:"enrichment" json:"enrichment"`
+	HostIntelligence HostIntelligence       `yaml:"host_intelligence" json:"host_intelligence"`
 }
 
 type Server struct {
 	ListenAddress         string   `yaml:"listen_address" json:"listen_address"`
 	PublicBaseURL         string   `yaml:"public_base_url" json:"public_base_url"`
+	TLSCertificateFile    string   `yaml:"tls_certificate_file" json:"tls_certificate_file"`
+	TLSPrivateKeyFile     string   `yaml:"tls_private_key_file" json:"tls_private_key_file"`
 	ReadTimeout           Duration `yaml:"read_timeout" json:"read_timeout"`
 	WriteTimeout          Duration `yaml:"write_timeout" json:"write_timeout"`
 	RequestBodyLimitBytes int64    `yaml:"request_body_limit_bytes" json:"request_body_limit_bytes"`
@@ -104,6 +107,15 @@ type Enrichment struct {
 	GeoIP GeoIP `yaml:"geoip" json:"geoip"`
 }
 
+type HostIntelligence struct {
+	Enabled      bool     `yaml:"enabled" json:"enabled"`
+	Interval     Duration `yaml:"interval" json:"interval"`
+	WatchPaths   []string `yaml:"watch_paths" json:"watch_paths"`
+	MaxProcesses int      `yaml:"max_processes" json:"max_processes"`
+	MaxFiles     int      `yaml:"max_files" json:"max_files"`
+	HashMaxBytes int64    `yaml:"hash_max_bytes" json:"hash_max_bytes"`
+}
+
 type GeoIP struct {
 	DatabasePath string `yaml:"database_path" json:"database_path"`
 	Source       string `yaml:"source" json:"source"`
@@ -134,21 +146,36 @@ type AI struct {
 func Default() Config {
 	return Config{
 		ConfigVersion:    1,
-		Server:           Server{ListenAddress: "127.0.0.1:7842", PublicBaseURL: "http://127.0.0.1:7842", ReadTimeout: Duration(15 * time.Second), WriteTimeout: Duration(30 * time.Second), RequestBodyLimitBytes: 1 << 20},
+		Server:           Server{ListenAddress: "0.0.0.0:7842", PublicBaseURL: "https://127.0.0.1:7842", TLSCertificateFile: "data/tls/overcast.crt", TLSPrivateKeyFile: "data/tls/overcast.key", ReadTimeout: Duration(15 * time.Second), WriteTimeout: Duration(30 * time.Second), RequestBodyLimitBytes: 1 << 20},
 		Database:         Database{URL: "postgres://overcast@127.0.0.1:54329/overcast?sslmode=disable", MaxConnections: 12, MinConnections: 2},
-		Sensor:           Sensor{ID: "sensor-local", Name: "Local sensor", ControlPlaneURL: "http://127.0.0.1:7842", SpoolDirectory: "data/spool", SpoolMaxBytes: 64 << 20, QueueCapacity: 2048},
+		Sensor:           Sensor{ID: "sensor-local", Name: "Local sensor", ControlPlaneURL: "https://127.0.0.1:7842", SpoolDirectory: "data/spool", SpoolMaxBytes: 64 << 20, QueueCapacity: 2048},
 		AuthorizedScopes: []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"},
 		ScanProfiles: map[string]ScanProfile{
 			"fast":     {Timeout: Duration(3 * time.Minute), BatchSize: 256, MaxParallelBatches: 1},
 			"routine":  {Timeout: Duration(10 * time.Minute), BatchSize: 64, MaxParallelBatches: 2, ServiceDetection: true},
 			"thorough": {Timeout: Duration(30 * time.Minute), BatchSize: 32, MaxParallelBatches: 1, ServiceDetection: true},
 		},
-		Detections:     Detections{Rules: map[string]bool{"asset.new": true, "service.new": true, "identity.ip_conflict": true, "sensor.packet_drops": true}},
-		Retention:      Retention{ObservationsDays: 30, FlowsDays: 14, AuditDays: 365},
-		Telemetry:      Telemetry{Enabled: true, Path: "/metrics"},
-		Authentication: Authentication{SensorTokens: map[string]string{}},
-		Adapters:       Adapters{Zeek: Adapter{Enabled: true}, Suricata: Adapter{Enabled: true}},
-		Enrichment:     Enrichment{GeoIP: GeoIP{DatabasePath: "data/geoip/dbip-city-lite.mmdb", Source: "DB-IP Lite"}},
+		Detections: Detections{Rules: map[string]bool{
+			"asset.new":                      true,
+			"service.new":                    true,
+			"identity.ip_conflict":           true,
+			"sensor.packet_drops":            true,
+			"network.suspicious_egress_port": true,
+			"network.beacon_pattern":         true,
+			"network.destination_fanout":     true,
+			"network.dns_tunnel_pattern":     true,
+			"network.nxdomain_burst":         true,
+			"host.privilege_mismatch":        true,
+			"host.suspicious_executable":     true,
+			"host.persistence_change":        true,
+			"host.memory_anomaly":            true,
+		}},
+		Retention:        Retention{ObservationsDays: 30, FlowsDays: 14, AuditDays: 365},
+		Telemetry:        Telemetry{Enabled: true, Path: "/metrics"},
+		Authentication:   Authentication{SensorTokens: map[string]string{}},
+		Adapters:         Adapters{Zeek: Adapter{Enabled: true}, Suricata: Adapter{Enabled: true}},
+		Enrichment:       Enrichment{GeoIP: GeoIP{DatabasePath: "data/geoip/dbip-city-lite.mmdb", Source: "DB-IP Lite"}},
+		HostIntelligence: HostIntelligence{Enabled: true, Interval: Duration(2 * time.Minute), MaxProcesses: 4096, MaxFiles: 4096, HashMaxBytes: 4 << 20},
 	}
 }
 
@@ -195,6 +222,18 @@ func applyEnvironment(cfg *Config) {
 	if value := os.Getenv("OVERCAST_LISTEN_ADDRESS"); value != "" {
 		cfg.Server.ListenAddress = value
 	}
+	if value := os.Getenv("OVERCAST_PUBLIC_BASE_URL"); value != "" {
+		cfg.Server.PublicBaseURL = value
+	}
+	if value := os.Getenv("OVERCAST_TLS_CERTIFICATE_FILE"); value != "" {
+		cfg.Server.TLSCertificateFile = value
+	}
+	if value := os.Getenv("OVERCAST_TLS_PRIVATE_KEY_FILE"); value != "" {
+		cfg.Server.TLSPrivateKeyFile = value
+	}
+	if value := os.Getenv("OVERCAST_CONTROL_PLANE_URL"); value != "" {
+		cfg.Sensor.ControlPlaneURL = value
+	}
 	if value := os.Getenv("OVERCAST_SENSOR_ID"); value != "" {
 		cfg.Sensor.ID = value
 	}
@@ -216,12 +255,21 @@ func (cfg Config) Validate() error {
 		problems = append(problems, fmt.Errorf("server.listen_address: %w", err))
 	} else {
 		ip := net.ParseIP(host)
-		if host == "" || (ip == nil && !strings.EqualFold(host, "localhost")) || (ip != nil && !ip.IsLoopback()) {
-			problems = append(problems, errors.New("server.listen_address must be an explicit loopback address or localhost"))
+		if host == "" || (ip == nil && !strings.EqualFold(host, "localhost")) {
+			problems = append(problems, errors.New("server.listen_address must use an explicit IP address or localhost"))
 		}
 	}
 	if cfg.Server.RequestBodyLimitBytes < 1024 || cfg.Server.RequestBodyLimitBytes > 16<<20 {
 		problems = append(problems, errors.New("server.request_body_limit_bytes must be between 1024 and 16777216"))
+	}
+	if cfg.Server.TLSCertificateFile == "" || cfg.Server.TLSPrivateKeyFile == "" || cfg.Server.TLSCertificateFile == cfg.Server.TLSPrivateKeyFile {
+		problems = append(problems, errors.New("server TLS certificate and private key files must be distinct non-empty paths"))
+	}
+	if parsed, err := url.Parse(cfg.Server.PublicBaseURL); err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		problems = append(problems, errors.New("server.public_base_url must be an absolute HTTPS URL"))
+	}
+	if parsed, err := url.Parse(cfg.Sensor.ControlPlaneURL); err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		problems = append(problems, errors.New("sensor.control_plane_url must be an absolute HTTPS URL"))
 	}
 	if parsed, err := url.Parse(cfg.Database.URL); err != nil || (parsed.Scheme != "postgres" && parsed.Scheme != "postgresql") {
 		problems = append(problems, errors.New("database.url must be a PostgreSQL URL"))
@@ -255,6 +303,12 @@ func (cfg Config) Validate() error {
 			problems = append(problems, errors.New("detection rule identifiers must be between 1 and 128 characters"))
 		}
 	}
+	if cfg.HostIntelligence.Interval.Value() < 15*time.Second || cfg.HostIntelligence.Interval.Value() > 24*time.Hour {
+		problems = append(problems, errors.New("host_intelligence.interval must be between 15s and 24h"))
+	}
+	if cfg.HostIntelligence.MaxProcesses < 1 || cfg.HostIntelligence.MaxProcesses > 100_000 || cfg.HostIntelligence.MaxFiles < 1 || cfg.HostIntelligence.MaxFiles > 1_000_000 || cfg.HostIntelligence.HashMaxBytes < 0 || cfg.HostIntelligence.HashMaxBytes > 64<<20 {
+		problems = append(problems, errors.New("host_intelligence process, file, or hashing limit is invalid"))
+	}
 	if cfg.AI.Enabled {
 		problems = append(problems, errors.New("AI providers are intentionally disabled in this Overcast release; deterministic summaries remain available"))
 	}
@@ -265,6 +319,9 @@ func (cfg Config) Redacted() Config {
 	copy := cfg
 	copy.Database.URL = redactURL(copy.Database.URL)
 	copy.Authentication.SensorTokens = map[string]string{}
+	if len(copy.HostIntelligence.WatchPaths) > 0 {
+		copy.HostIntelligence.WatchPaths = []string{"[configured paths redacted]"}
+	}
 	return copy
 }
 

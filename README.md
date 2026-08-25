@@ -4,19 +4,21 @@
 
 Overcast is a local-first network detection, asset-intelligence, and
 observability platform for networks you own or are explicitly authorized to
-monitor. It resolves devices from evidence, aggregates communication flows,
-tracks changes, performs bounded active discovery, and explains why each signal
-fired.
+monitor. It resolves devices and remote domains from evidence, aggregates
+communication flows, watches bounded host metadata, tracks changes, performs
+bounded active discovery, and explains why each signal fired.
 
-Overcast remains a foundational release, not a production-readiness claim. The complete
-fixture/demo path is operational; remote sensor mTLS, native Linux AF_PACKET,
-high-volume table partitioning, and hardware capture acceptance remain explicit
-follow-up work.
+Overcast remains a foundational release, not a production-readiness claim.
+Remote sensor mTLS, native Linux AF_PACKET, high-volume table partitioning, and
+broader hardware capture acceptance remain explicit follow-up work.
 
 ## What it answers
 
 - Which devices exist, and what evidence ties addresses and names together?
 - What is communicating, in which direction, and how much?
+- Which observed domain maps to a remote IP, and what evidence made that link?
+- Do callback cadence, DNS shape, process privilege, persistence files, or
+  executable memory mappings deserve investigation?
 - Which services and identities changed?
 - Which changes are operationally interesting and why?
 - What should the operator verify next?
@@ -31,6 +33,7 @@ flowchart LR
     P[PCAP or privileged sensor] -->|normalized metadata| S[Authenticated ingest]
     Z[Zeek JSON] --> S
     E[Suricata EVE] --> S
+    H[Bounded host metadata] --> S
     S --> I[Identity and flow engine]
     I --> D[Explainable detections]
     D --> PG[(PostgreSQL 18)]
@@ -42,7 +45,8 @@ N --> S
 ```
 
 The console preserves the observed initiator/responder direction for every
-conversation, resolves local device classes into recognizable icons, and uses
+conversation, maps passive DNS evidence onto public endpoints, resolves local
+device classes into recognizable icons, and uses
 an optional local MaxMind-compatible city database for approximate public-IP
 geography. No address is sent to a hosted geolocation API.
 
@@ -62,16 +66,17 @@ export PGPASSWORD
 make db-up
 make migrate
 make build
-go run ./cmd/overcast demo run
+./bin/overcast server run
 ```
 
-Open [http://127.0.0.1:7842](http://127.0.0.1:7842). You should see six
-evidence-backed assets, seven aggregated flows, two newly observed services, a
-packet-drop signal, and the responsive dark console. Re-running `demo load` is
-idempotent; `demo reset` removes only the labeled demo sensor dataset.
-
-The shortest route is `make demo`, which starts PostgreSQL, loads the same
-deterministic events through real ingestion/storage, and runs the console.
+Open [https://127.0.0.1:7842](https://127.0.0.1:7842) on the host, or open
+`https://<host-LAN-IP>:7842` from a phone or tablet on the same trusted network.
+The server listens on all IPv4 interfaces and generates a persistent local HTTPS
+certificate on first start. Browsers that do not trust that certificate will
+show a warning until you trust it or replace it with a certificate issued by a
+CA your devices already trust. A fresh operational database is intentionally
+empty. Configure a matching sensor token, start the host or packet sensor, and
+the console will populate only from observed evidence.
 
 ## Core commands
 
@@ -82,12 +87,14 @@ overcast config validate
 overcast migrate status
 overcast server run
 overcast sensor status
+overcast sensor inspect-host
+overcast sensor run --host-only
 # Configure a matching sensor token hash before API ingestion:
 export OVERCAST_SENSOR_TOKEN=...
-overcast sensor run --pcap fixtures/pcaps/overcast-discovery.pcap
-overcast sensor run --zeek fixtures/zeek/conn.json
-overcast sensor run --suricata fixtures/suricata/flow.json
-overcast scan run 192.168.50.0/24 --profile routine
+overcast sensor run --pcap /path/to/authorized-capture.pcap
+overcast sensor run --zeek /path/to/conn.log
+overcast sensor run --suricata /path/to/eve.json
+overcast scan run <authorized-private-cidr> --profile routine
 overcast assets list
 overcast flows list
 overcast alerts list
@@ -140,8 +147,11 @@ represents a device's exact physical location.
 
 | Path | macOS | Linux | Evidence in this alpha |
 |---|---:|---:|---|
-| Demo and PCAP replay | Yes | Yes | Automated and browser E2E tested |
+| PCAP replay | Yes | Yes | Parser, ingestion, and browser E2E tested |
 | Zeek/Suricata JSON import | Yes | Yes | Fixture and fuzz tested |
+| Passive IP/domain attribution | Yes | Yes | DNS answers and endpoint evidence; optional domain redaction |
+| Host process/file monitoring | Yes | Yes | Bounded metadata and hash-only inspection; no arguments or file contents |
+| Executable memory mapping | Bounded sample | `/proc` maps | Platform-specific, partial coverage is explicit |
 | Live libpcap capture | Build tag | Build tag | Real macOS `en0` path accepted locally; other hosts remain environment-specific |
 | Native AF_PACKET/eBPF | No | Deferred | Alpha.2 target |
 | Local control plane | Yes | Yes | Tested on macOS; CI matrix defined |
@@ -161,9 +171,10 @@ make build
 ```
 
 Tests require neither root nor a live network. `make integration` uses the local
-PostgreSQL container. The E2E suite runs desktop and Pixel-sized Chromium,
-checks Axe WCAG A/AA rules, exercises the asset evidence drawer, and fails on
-uncaught console errors.
+PostgreSQL container. The E2E suite resets and seeds a dedicated
+`overcast_e2e` schema that the operational server never reads, runs desktop and
+Pixel-sized Chromium, checks Axe WCAG A/AA rules, exercises the asset evidence
+drawer, and fails on uncaught console errors.
 
 ## Documentation
 
@@ -183,11 +194,25 @@ uncaught console errors.
 
 ## Security boundary
 
-The server binds to `127.0.0.1` by default and rejects a non-loopback
-configuration. Sensor tokens are represented as SHA-256 hashes in config;
-plaintext arrives only through the sensor process environment. Browser
-mutations require JSON and reject cross-site origins/fetch metadata. The API
-uses a strict CSP, bounded bodies, structured errors, request IDs, rate limits,
-parameterized SQL, and output encoding through React/JSON serializers.
+The server binds to `0.0.0.0:7842` by default so the console is available to
+trusted devices on the same network. HTTPS is mandatory and the local CLI trusts
+the configured certificate, but this release does not have operator login: do
+not port-forward it, attach it to a public ingress, or use it on an untrusted
+network. Sensor tokens are represented as SHA-256 hashes in config; plaintext
+arrives only through the sensor process environment. Browser mutations require
+JSON and reject cross-site origins/fetch metadata. The API uses a strict CSP,
+bounded bodies, structured errors, request IDs, rate limits, parameterized SQL,
+and output encoding through React/JSON serializers.
 
 Only scan networks you own or are explicitly authorized to assess.
+
+## Intelligence boundary
+
+Maxine is the console's hardware and host-intelligence voice. Her deterministic
+reads correlate uncommon egress ports, callback periodicity, destination fan-out,
+encoded-looking DNS, DNS failures, unusual executable locations, persistence
+changes, privilege mismatches, and executable memory mappings. These are
+hypotheses with confidence and competing explanations—not malware verdicts or
+threat-actor attribution. Nation-state-minded coverage means looking for quiet
+tradecraft as well as commodity indicators; it does not mean naming an actor
+from a port, filename, or timing pattern.

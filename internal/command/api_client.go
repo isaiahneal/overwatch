@@ -25,6 +25,11 @@ import (
 )
 
 func runAPICommand(ctx context.Context, environment Environment, cfg config.Config, command string, args []string, jsonOutput bool) int {
+	client, err := controlPlaneHTTPClient(cfg, 20*time.Second)
+	if err != nil {
+		return printAPIError(environment, err)
+	}
+	ctx = context.WithValue(ctx, controlPlaneHTTPClientKey{}, client)
 	baseURL := strings.TrimRight(cfg.Server.PublicBaseURL, "/")
 	switch command {
 	case "assets":
@@ -263,7 +268,7 @@ func apiJSON(ctx context.Context, method, endpoint string, requestBody, response
 	if requestBody != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
-	client := &http.Client{Timeout: 20 * time.Second}
+	client := httpClientFromContext(ctx)
 	response, err := client.Do(request)
 	if err != nil {
 		return err
@@ -320,7 +325,9 @@ func tailEvents(parent context.Context, environment Environment, baseURL string)
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/api/v1/events/stream", nil)
-	response, err := (&http.Client{}).Do(request)
+	client := *httpClientFromContext(ctx)
+	client.Timeout = 0
+	response, err := client.Do(request)
 	if err != nil {
 		return printAPIError(environment, err)
 	}
@@ -349,4 +356,13 @@ func valueOrDash(value string) string {
 		return "—"
 	}
 	return value
+}
+
+type controlPlaneHTTPClientKey struct{}
+
+func httpClientFromContext(ctx context.Context) *http.Client {
+	if client, ok := ctx.Value(controlPlaneHTTPClientKey{}).(*http.Client); ok && client != nil {
+		return client
+	}
+	return &http.Client{Timeout: 20 * time.Second}
 }

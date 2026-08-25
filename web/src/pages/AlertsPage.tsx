@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, ChevronRight, CircleAlert, Eye, ShieldX } from 'lucide-react';
+import { Check, ChevronRight, CircleAlert, Eye, Sparkles } from 'lucide-react';
 import { api, relativeTime, type Alert } from '../lib/api';
 import { queryKeys } from '../lib/queries';
 import { InlineError, PageIntro } from './AssetsPage';
@@ -39,23 +39,24 @@ export function AlertsPage() {
         </div>
         <aside className="panel detection-principles">
           <span className="principle-icon">
-            <ShieldX aria-hidden="true" />
+            <Sparkles aria-hidden="true" />
           </span>
-          <p className="eyebrow">Operator principle</p>
-          <h2>Evidence before adjectives.</h2>
+          <p className="eyebrow">Maxine · hardware intelligence</p>
+          <h2>Think like an intruder. Conclude like an analyst.</h2>
           <p>
-            Overcast labels statistical novelty as operationally interesting—not malicious. The
-            operator owns the conclusion.
+            Maxine correlates network cadence, remote infrastructure, process privilege, persistence
+            paths, and memory anomalies. She frames hypotheses without pretending a heuristic
+            identifies an actor.
           </p>
           <ul>
             <li>
-              <Check aria-hidden="true" /> Deterministic detector ID
+              <Check aria-hidden="true" /> Commodity and advanced tradecraft
             </li>
             <li>
-              <Check aria-hidden="true" /> Confidence and evidence
+              <Check aria-hidden="true" /> Confidence and competing explanations
             </li>
             <li>
-              <Check aria-hidden="true" /> Audited lifecycle
+              <Check aria-hidden="true" /> Evidence before attribution
             </li>
           </ul>
         </aside>
@@ -86,6 +87,16 @@ function AlertCard({
         <span className={`status-pill ${alert.status}`}>{alert.status}</span>
       </div>
       <p>{alert.why}</p>
+      {alert.metadata?.analyst === 'Maxine' && (
+        <div className="maxine-read">
+          <Sparkles aria-hidden="true" />
+          <span>
+            <strong>Maxine’s read</strong>
+            {alert.metadata.threat_lens ?? 'behavior requiring context'}
+            {alert.metadata.subject && <code>{alert.metadata.subject}</code>}
+          </span>
+        </div>
+      )}
       <div className="alert-evidence">
         <Eye aria-hidden="true" />
         <span>

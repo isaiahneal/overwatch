@@ -1,7 +1,12 @@
 config_version: 1
 server:
-  listen_address: "127.0.0.1:7842"
-  public_base_url: "http://127.0.0.1:7842"
+  # Listen on every IPv4 interface so trusted devices on the LAN can use the console.
+  listen_address: "0.0.0.0:7842"
+  # The local CLI uses this URL; browsers on other devices use this host's LAN address.
+  public_base_url: "https://127.0.0.1:7842"
+  # Generated on first start when both files are absent; replace with a trusted pair if available.
+  tls_certificate_file: "data/tls/overcast.crt"
+  tls_private_key_file: "data/tls/overcast.key"
   read_timeout: 15s
   write_timeout: 30s
   request_body_limit_bytes: 1048576
@@ -10,9 +15,9 @@ database:
   max_connections: 12
   min_connections: 2
 sensor:
-  id: "sensor-local-demo"
+  id: "sensor-local"
   name: "Local sensor"
-  control_plane_url: "http://127.0.0.1:7842"
+  control_plane_url: "https://127.0.0.1:7842"
   spool_directory: "data/spool"
   spool_max_bytes: 67108864
   queue_capacity: 2048
@@ -46,6 +51,23 @@ detections:
     service.new: true
     identity.ip_conflict: true
     sensor.packet_drops: true
+    network.suspicious_egress_port: true
+    network.beacon_pattern: true
+    network.destination_fanout: true
+    network.dns_tunnel_pattern: true
+    network.nxdomain_burst: true
+    host.privilege_mismatch: true
+    host.suspicious_executable: true
+    host.persistence_change: true
+    host.memory_anomaly: true
+host_intelligence:
+  enabled: true
+  interval: 2m
+  # Empty uses bounded OS-specific persistence and temporary execution paths.
+  watch_paths: []
+  max_processes: 4096
+  max_files: 4096
+  hash_max_bytes: 4194304
 retention:
   observations_days: 30
   flows_days: 14

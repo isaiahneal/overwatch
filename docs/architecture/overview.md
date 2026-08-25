@@ -5,7 +5,7 @@
 Overcast is a Go-first modular monolith with one separately privileged sensor
 boundary. The control plane owns ingestion, identity, detections, discovery
 scheduling, retention, REST/SSE, and PostgreSQL access. React is a client of the
-same `/api/v1` used by the CLI; it has no parallel business logic or fake data
+same `/api/v1` used by the CLI; it has no parallel business logic or synthetic data
 store.
 
 This shape keeps failure semantics understandable. PostgreSQL plus bounded
@@ -18,7 +18,8 @@ privileged sensor                         unprivileged control plane
 │ libpcap / fixture / JSON │             │ strict validation + auth    │
 │ metadata-only decoder    │ normalized  │ identity + flow persistence │
 │ bounded flow table       ├────────────►│ detections + alert lifecycle│
-│ bounded durable spool    │ authenticated│ scan scheduler + retention │
+│ host metadata inspector  │ authenticated│ passive DNS attribution     │
+│ bounded durable spool    │ transport   │ scan scheduler + retention │
 └──────────────────────────┘ transport   │ REST v1 + bounded SSE       │
                                          └─────────────┬───────────────┘
                                                        │ explicit SQL
@@ -49,8 +50,8 @@ privileged sensor                         unprivileged control plane
 6. The identity resolver prefers sensor-scoped MAC evidence. A current IP may
    attribute an observation but never permanently merges two assets. Conflicts
    create explainable detections.
-7. Flow/service state and the corresponding detections commit in the same
-   transaction as attribution.
+7. Flow/service state, passive domain resolution, and the corresponding
+   behavioral detections commit in the same transaction as attribution.
 8. The bounded event bus publishes a live invalidation. Slow SSE consumers are
    disconnected rather than growing memory.
 9. React Query refreshes the typed API view. The CLI queries the same data.
@@ -98,7 +99,8 @@ Supported decoding in this release:
 - Ethernet/VLAN, IPv4/IPv6, TCP/UDP counters and TCP flags.
 - ARP and IPv6 Neighbor Solicitation/Advertisement.
 - DHCP transaction metadata.
-- DNS question/type/response code, optionally domain-redacted.
+- DNS question/type/response code and answer IP mappings, optionally
+  domain-redacted.
 - mDNS and SSDP discovery classification.
 - QUIC-shaped UDP flows; full TLS/QUIC handshake extraction is deferred.
 
@@ -106,6 +108,14 @@ Zeek conn JSON and Suricata EVE flow JSON adapters are version-attributed,
 unknown-field tolerant, size bounded, fixture/fuzz tested, Community Flow ID
 aware, and payload-free. Invalid normalized events still traverse the control
 plane quarantine contract.
+
+The same sensor can run a bounded host inspector beside live capture. It reads
+process identity/executable metadata, shallow configured persistence and
+temporary-execution paths, file mode/hash metadata, and accessible executable
+memory mappings. It never collects process arguments, environments, or file
+contents. Linux uses `/proc` maps; macOS samples at most two eligible processes
+per interval with a timed, output-capped `vmmap`. Coverage failures are durable
+sensor state rather than inferred success.
 
 Remote sensor gRPC/mTLS is not claimed in this alpha. The compatible v1
 protobuf and streaming service contract live in `proto/overcast/v1`; the
@@ -140,7 +150,8 @@ PostgreSQL 18.6 is the sole durable store. The checksum-protected,
 advisory-locked migrations are forward-only. `000001` creates the foundational
 model; `000002` preserves observed initiator/responder orientation separately
 from the canonical bidirectional key and backfills older rows as explicitly
-inferred.
+inferred; `000004` adds passive domain attribution, detection context, and
+host-monitor coverage without changing the immutable earlier migrations.
 
 High-volume tables have time/order indexes and explicit configured retention.
 Overcast does not yet claim production-scale time partitioning; introducing it
@@ -163,11 +174,18 @@ Implemented detectors:
 - IP address conflict.
 - New listening service.
 - Sensor packet-drop degradation.
+- Suspicious outbound port use.
+- Regular callback/beacon-like cadence.
+- Rapid remote destination fan-out.
+- Encoded-looking DNS names and DNS failure bursts.
+- Host privilege mismatch and unusual executable location.
+- Persistence-path changes and suspicious executable memory mappings.
 
 Configured rules can be disabled safely. Alerts support acknowledge, resolve,
 suppress, and reopen; every transition is locked, versioned, and audited. The
-console never describes statistical novelty as malicious. Rolling behavioral
-baselines and additional detectors are deliberately prioritized for alpha.2.
+console never describes statistical novelty as malicious. Maxine supplies the
+hardware/host threat lens and competing explanations without actor attribution.
+Per-asset learned baselines and signer reputation remain future work.
 
 ## API and live updates
 

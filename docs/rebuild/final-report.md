@@ -119,7 +119,7 @@ boundary.
 ### Sensor
 
 - Synthetic PCAP replay and libpcap build-tag capture paths.
-- macOS/Linux capability diagnostics with no fake capture-ready state.
+- macOS/Linux capability diagnostics with no synthetic capture-ready state.
 - ARP, IPv6 Neighbor Discovery, DHCP, DNS, mDNS, SSDP, IPv4/IPv6, TCP, and UDP
   metadata normalization.
 - Zeek `conn` JSON and Suricata EVE flow adapters with bounded records,
@@ -195,7 +195,7 @@ boundary.
 - One Go parser shared by `overcast`, `overcast-server`, and `overcast-sensor`.
 - Version, machine-readable doctor, strict config validation, migration status/
   up, retention dry-run/run, server, sensor status/run, PCAP/Zeek/Suricata/live
-  input, demo load/run/reset, asset list/show/merge/split, flow list, alert list/
+  input, asset list/show/merge/split, flow list, alert list/
   tail/actions, scan run/list/cancel, exports, and Bash/Zsh/Fish completion.
 - Global JSON/config precedence, stable exit codes, signal cancellation,
   bounded HTTP timeouts, structured errors, and no routine panics.
@@ -215,7 +215,7 @@ boundary.
   AI-off, and onboarding/readiness surfaces.
 - Responsive desktop/mobile layouts, semantic roles, keyboard-operable controls,
   loading/empty/error/offline indicators, central typed API client/cache, and an
-  error boundary. No fake frontend data path exists.
+  error boundary. No synthetic frontend data path exists.
 
 ### Security
 
@@ -261,17 +261,16 @@ The first attempt intentionally failed closed because no matching token was
 configured and left evidence in the spool. That exposed a documentation gap;
 the installation/README now state the required matching hash/plaintext setup.
 
-### Demo path
+### Browser-test path
 
-The deterministic demo uses ten events through the production validation,
-identity, storage, detection, API, and UI paths. It produces six assets, seven
-flows, two observed services, a DNS failure-spike observation, sensor drops,
-and nine explainable open signals. Re-loading is idempotent.
+The deterministic browser suite uses an isolated PostgreSQL schema and exercises
+validation, identity, storage, detection, API, and UI paths. Its records cannot
+enter the operational schema.
 
 ### UI path
 
-The production Go server served the optimized React build against both the
-deterministic fixture and a real non-demo sensor dataset. Desktop 1440x1000 and
+The production Go server served the optimized React build against both an
+isolated browser-test fixture and a real sensor dataset. Desktop 1440x1000 and
 Pixel-sized Chromium passed the overview, asset filters/address view/detail,
 endpoint trace/filter interactions, critical-page accessibility, readiness,
 and thorough-discovery warning scenarios. The final browser pass showed actual
@@ -363,7 +362,7 @@ No predecessor files were kept, refactored, removed, or archived because none
 were present. The conceptual disposition is recorded in
 [`legacy-migration.md`](legacy-migration.md); all product code is new.
 
-## Start the demo
+## Start the control plane
 
 ```bash
 make bootstrap
@@ -375,14 +374,11 @@ export PGPASSWORD
 make db-up
 make migrate
 make build
-go run ./cmd/overcast demo run
+./bin/overcast server run
 ```
 
-Open `http://127.0.0.1:7842`. Expect a premium dark console showing six active
-assets, nine open signals, seven flows, a real flow-derived topology, identity
-confidence, two services, and degraded fixture sensor posture. Use `overcast
-demo reset` only when intentionally removing the labeled deterministic dataset;
-it does not drop the database.
+Open `https://127.0.0.1:7842`. A new database is empty by design; configure an
+authenticated sensor to populate it with observed evidence.
 
 ## Run a real sensor
 
@@ -428,8 +424,7 @@ were not validated in this environment.
    dashboard query-plan fixtures, queue/memory-growth soak tests, and stable
    end-to-end throughput numbers.
 6. The broader behavioral detector catalog, rolling baselines, assignments,
-   maintenance windows, per-asset tuning, and a DNS-spike detector. The demo DNS
-   spike is stored evidence but does not yet create its own signal.
+   maintenance windows, per-asset tuning, and additional DNS detectors.
 7. Candidate merge scoring/workbench, arbitrary evidence reassignment,
    vendor/OUI enrichment, gateway/local-host role classification, and richer
    device typing.

@@ -7,14 +7,17 @@ export default defineConfig({
   retries: 0,
   reporter: [['list'], ['html', { outputFolder: '../output/playwright/report', open: 'never' }]],
   use: {
-    baseURL: 'http://127.0.0.1:7843',
+    baseURL: 'https://127.0.0.1:7843',
+    ignoreHTTPSErrors: true,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
   webServer: {
-    command: 'cd .. && OVERCAST_LISTEN_ADDRESS=127.0.0.1:7843 go run ./cmd/overcast demo run',
-    url: 'http://127.0.0.1:7843/healthz',
-    reuseExistingServer: true,
+    command:
+      "cd .. && OVERCAST_DATABASE_URL='postgres://overcast@127.0.0.1:54329/overcast?sslmode=disable&search_path=overcast_e2e' OVERCAST_LISTEN_ADDRESS=127.0.0.1:7843 OVERCAST_PUBLIC_BASE_URL=https://127.0.0.1:7843 go run -tags e2e ./cmd/overcast-e2e",
+    url: 'https://127.0.0.1:7843/healthz',
+    ignoreHTTPSErrors: true,
+    reuseExistingServer: false,
     timeout: 120_000,
   },
   projects: [

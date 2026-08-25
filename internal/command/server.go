@@ -26,6 +26,13 @@ func runServer(parent context.Context, cfg config.Config) error {
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	generatedCertificate, err := ensureTLSCertificate(cfg.Server)
+	if err != nil {
+		return fmt.Errorf("prepare HTTPS certificate: %w", err)
+	}
+	if generatedCertificate {
+		logger.Info("generated local HTTPS certificate", "certificate_file", cfg.Server.TLSCertificateFile)
+	}
 	store, err := postgres.Open(ctx, cfg.Database)
 	if err != nil {
 		return err
@@ -61,8 +68,8 @@ func runServer(parent context.Context, cfg config.Config) error {
 	}
 	result := make(chan error, 1)
 	go func() {
-		logger.Info("Overcast control plane starting", "version", version.Version, "listen_address", cfg.Server.ListenAddress)
-		result <- httpServer.ListenAndServe()
+		logger.Info("Overcast HTTPS control plane starting", "version", version.Version, "listen_address", cfg.Server.ListenAddress)
+		result <- httpServer.ListenAndServeTLS(cfg.Server.TLSCertificateFile, cfg.Server.TLSPrivateKeyFile)
 	}()
 	select {
 	case err := <-result:

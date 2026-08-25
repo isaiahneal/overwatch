@@ -53,7 +53,7 @@ func TestMigrationAndIdempotentVerticalSlice(t *testing.T) {
 		SchemaVersion: 1, EventID: "evt-integration-1", IdempotencyKey: "fixture:1", SensorID: "sensor-test", Kind: contracts.EventServiceObservation,
 		ObservedAt: observedAt, Interface: "en0", IPVersion: 4, Transport: "tcp",
 		Source:      contracts.Endpoint{MAC: "02:00:00:00:00:10", IP: "192.168.1.10", Hostname: "overcast-laptop.local"},
-		Destination: contracts.Endpoint{IP: "192.168.1.1", Port: 443}, Packets: 2, Bytes: 240, Direction: "local", Observation: "fixture",
+		Destination: contracts.Endpoint{IP: "192.168.1.1", Hostname: "control.example.test", Port: 443}, Packets: 2, Bytes: 240, Direction: "local", Observation: "fixture",
 		Service:  &contracts.Service{Port: 22, Protocol: "tcp", Name: "ssh", Product: "OpenSSH", Version: "9.9", Confidence: 95},
 		Evidence: []contracts.Evidence{{ID: "evidence-integration-1", Source: "fixture", Summary: "Deterministic service fixture", Confidence: 1}},
 	}
@@ -89,7 +89,7 @@ func TestMigrationAndIdempotentVerticalSlice(t *testing.T) {
 	if err != nil || len(flows.Items) != 1 || flows.Items[0].PacketsForward+flows.Items[0].PacketsReverse != 2 {
 		t.Fatalf("unexpected flows: %+v err=%v", flows, err)
 	}
-	if flows.Items[0].InitiatorIP != event.Source.IP || flows.Items[0].ResponderIP != event.Destination.IP || flows.Items[0].Initiator.Name != event.Source.Hostname || flows.Items[0].Initiator.DeviceType != "laptop" {
+	if flows.Items[0].InitiatorIP != event.Source.IP || flows.Items[0].ResponderIP != event.Destination.IP || flows.Items[0].Initiator.Name != event.Source.Hostname || flows.Items[0].Initiator.DeviceType != "laptop" || len(flows.Items[0].Responder.Domains) != 1 || flows.Items[0].Responder.Domains[0] != event.Destination.Hostname {
 		t.Fatalf("flow direction or endpoint identity was lost: %+v", flows.Items[0])
 	}
 	alerts, err := store.ListAlerts(ctx, structToListOptions(10))

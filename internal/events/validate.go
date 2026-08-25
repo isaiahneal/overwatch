@@ -49,6 +49,24 @@ func Validate(event contracts.Event, now time.Time) error {
 		if event.Health == nil {
 			problems = append(problems, errors.New("sensor health event requires health"))
 		}
+	case contracts.EventHostObservation:
+		if event.Host == nil {
+			problems = append(problems, errors.New("host observation requires host metadata"))
+		} else {
+			if event.Host.Type == "" || len(event.Host.Type) > 64 || event.Host.Subject == "" || len(event.Host.Subject) > 1024 {
+				problems = append(problems, errors.New("host observation type or subject is invalid"))
+			}
+			if event.Host.PID < 0 || event.Host.ParentPID < 0 || event.Host.UID < 0 || event.Host.ProcessesSeen < 0 || event.Host.FilesSeen < 0 || event.Host.MemoryRegions < 0 {
+				problems = append(problems, errors.New("host observation counters must not be negative"))
+			}
+			if len(event.Host.Indicators) > 16 || len(event.Host.Coverage) > 32 || len(event.Host.Executable) > 4096 || len(event.Host.Path) > 4096 || len(event.Host.SHA256) > 128 {
+				problems = append(problems, errors.New("host observation exceeds bounded field limits"))
+			}
+			allowedTypes := map[string]bool{"coverage": true, "process": true, "file": true, "memory": true}
+			if !allowedTypes[event.Host.Type] {
+				problems = append(problems, errors.New("host observation type is unsupported"))
+			}
+		}
 	default:
 		problems = append(problems, fmt.Errorf("unsupported event kind %q", event.Kind))
 	}

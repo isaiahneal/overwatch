@@ -3,6 +3,7 @@ package capture
 import (
 	"bytes"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,6 +44,32 @@ func TestSyntheticDiscoveryFixture(t *testing.T) {
 	}
 	if stats.Packets != 8 || stats.Events != 8 || protocols["arp"] != 1 || protocols["tcp"] != 1 || protocols["udp"] < 5 {
 		t.Fatalf("stats=%+v protocols=%v", stats, protocols)
+	}
+}
+
+func TestDecodeDNSResponseRetainsBoundedDomainToAddressEvidence(t *testing.T) {
+	ethernet := &layers.Ethernet{SrcMAC: []byte{2, 0, 0, 0, 0, 1}, DstMAC: []byte{2, 0, 0, 0, 0, 2}, EthernetType: layers.EthernetTypeIPv4}
+	ipv4 := &layers.IPv4{Version: 4, IHL: 5, TTL: 64, SrcIP: []byte{1, 1, 1, 1}, DstIP: []byte{192, 168, 1, 10}, Protocol: layers.IPProtocolUDP}
+	udp := &layers.UDP{SrcPort: 53, DstPort: 53000}
+	if err := udp.SetNetworkLayerForChecksum(ipv4); err != nil {
+		t.Fatal(err)
+	}
+	dns := &layers.DNS{ID: 42, QR: true, Questions: []layers.DNSQuestion{{Name: []byte("updates.example.test"), Type: layers.DNSTypeA, Class: layers.DNSClassIN}}, Answers: []layers.DNSResourceRecord{{Name: []byte("updates.example.test"), Type: layers.DNSTypeA, Class: layers.DNSClassIN, IP: []byte{203, 0, 113, 20}, TTL: 60}}}
+	buffer := gopacket.NewSerializeBuffer()
+	if err := gopacket.SerializeLayers(buffer, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, ethernet, ipv4, udp, dns); err != nil {
+		t.Fatal(err)
+	}
+	event, ok := Decode(buffer.Bytes(), time.Unix(1, 0), DecodeOptions{SensorID: "sensor", IncludeDNS: true})
+	if !ok {
+		t.Fatal("DNS response did not decode")
+	}
+	resolutions, ok := event.Metadata["dns_resolutions"].([]map[string]any)
+	if !ok || len(resolutions) != 1 || resolutions[0]["domain"] != "updates.example.test" || resolutions[0]["address"] != "203.0.113.20" {
+		t.Fatalf("resolutions=%#v", event.Metadata["dns_resolutions"])
+	}
+	redacted, ok := Decode(buffer.Bytes(), time.Unix(1, 0), DecodeOptions{SensorID: "sensor", IncludeDNS: true, RedactDomains: true})
+	if !ok || redacted.Metadata["dns_resolutions"] != nil || !strings.HasPrefix(redacted.Metadata["dns_question"].(string), "sha256:") {
+		t.Fatalf("redaction failed: %#v", redacted.Metadata)
 	}
 }
 

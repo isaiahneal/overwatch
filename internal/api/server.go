@@ -426,6 +426,7 @@ func (server *Server) security(next http.Handler) http.Handler {
 		writer.Header().Set("X-Frame-Options", "DENY")
 		writer.Header().Set("Referrer-Policy", "no-referrer")
 		writer.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		writer.Header().Set("Strict-Transport-Security", "max-age=31536000")
 		writer.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		if request.Method != http.MethodGet && request.Method != http.MethodHead && request.Method != http.MethodOptions {
 			if !sameOriginMutation(request) {
@@ -448,7 +449,7 @@ func sameOriginMutation(request *http.Request) bool {
 	origin := request.Header.Get("Origin")
 	if origin == "" {
 		// Non-browser clients do not normally send Origin. Authentication and the
-		// localhost binding remain the trust boundary for those clients.
+		// trusted host/network remain the trust boundary for those clients.
 		return true
 	}
 	parsed, err := url.Parse(origin)

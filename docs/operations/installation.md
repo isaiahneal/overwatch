@@ -1,15 +1,14 @@
 # Installation
 
-Overcast is source-distributed alpha software. Prefer the fixture/demo path first;
-enable live capture only after `doctor` identifies the intended interface and
-you understand the required privilege boundary.
+Overcast is source-distributed alpha software. Run `doctor` before enabling
+live capture so the intended interface and privilege boundary are explicit.
 
 ## Prerequisites
 
 - Go 1.27.x.
 - Node.js 26.7.x and npm 11.x for the web console.
 - Docker Desktop/Engine with Compose for PostgreSQL 18.6.
-- Nmap 7.9x for active service enrichment. Demo/passive paths do not require it.
+- Nmap 7.9x for active service enrichment. Passive paths do not require it.
 - `protoc` 36.x only when checking the protobuf contract.
 - libpcap headers only for a live sensor build.
 
@@ -51,6 +50,22 @@ not commit a real database URL or token. Configuration precedence is: built-in
 safe defaults, YAML (`--config`, then `OVERCAST_CONFIG`, then `./overcast.yaml`),
 specific `OVERCAST_*` overrides, and CLI command flags.
 
+## HTTPS and trusted devices
+
+HTTPS is mandatory. On first server start, Overcast generates
+`data/tls/overcast.crt` and `data/tls/overcast.key` with `localhost`, loopback,
+the current hostname, and current interface addresses in the certificate. The
+private key is created with owner-only permissions and both files persist across
+restarts. The local CLI and sensor trust the configured certificate file.
+
+For warning-free phone and tablet access, either install the public
+`overcast.crt` as a trusted certificate on each operator device or replace the
+generated files with a certificate/key pair issued by a CA those devices
+already trust. Never copy or install `overcast.key` on a client. If the host's
+LAN address changes and the old address is embedded in the generated
+certificate, replace both generated files together and restart so Overcast can
+generate a certificate for the current interfaces.
+
 ## macOS
 
 The normal build supports fixtures and reports live capture as unavailable. To
@@ -66,9 +81,16 @@ interface normally requires root or an OS-specific packet-capture entitlement.
 For a one-time diagnostic:
 
 ```bash
+./bin/overcast sensor inspect-host
 sudo --preserve-env=OVERCAST_CONFIG,OVERCAST_SENSOR_TOKEN \
   ./bin/overcast sensor run --interface en0
 ```
+
+Host intelligence runs beside live interface capture when enabled. Use
+`sensor run --host-only` for a host-only service or `--no-host-monitor` for a
+network-only diagnostic. Configure `host_intelligence.watch_paths` narrowly;
+an empty list uses bounded persistence and temporary-execution paths for the
+current OS.
 
 Do not run the server as root. The sensor process opens libpcap and currently
 retains its launch identity; early post-open privilege dropping is not complete
@@ -134,5 +156,7 @@ unsupported until mTLS enrollment ships.
 ## Container note
 
 The Dockerfile packages the unprivileged control plane and Nmap client. It does
-not package privileged packet capture. Keep PostgreSQL and port 7842 bound to
-loopback; do not publish the control plane through a public ingress.
+not package privileged packet capture. The control plane listens on all IPv4
+interfaces by default for phone and tablet access on a trusted LAN; restrict
+port 7842 with the host/network firewall. Keep PostgreSQL on loopback and do not
+port-forward or publish the control plane through a public ingress.

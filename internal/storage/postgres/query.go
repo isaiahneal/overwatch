@@ -336,15 +336,41 @@ func (s *Store) hydrateFlowEndpoints(ctx context.Context, flows []contracts.Flow
 		return fmt.Errorf("iterate flow endpoint identities: %w", err)
 	}
 	rows.Close()
+	domains := make(map[string][]string, len(addresses))
+	domainRows, err := s.pool.Query(ctx, `SELECT sensor_id,address,domain FROM (
+		SELECT sensor_id,host(address) AS address,domain,last_seen,
+			row_number() OVER (PARTITION BY sensor_id,address ORDER BY last_seen DESC,domain) AS rank
+		FROM domain_resolutions WHERE host(address)=ANY($1::text[])
+	) ranked WHERE rank<=5 ORDER BY sensor_id,address,last_seen DESC,domain`, addresses)
+	if err != nil {
+		return fmt.Errorf("list flow endpoint domains: %w", err)
+	}
+	for domainRows.Next() {
+		var sensorID, address, domain string
+		if err := domainRows.Scan(&sensorID, &address, &domain); err != nil {
+			domainRows.Close()
+			return fmt.Errorf("scan flow endpoint domain: %w", err)
+		}
+		key := sensorID + "\x00" + address
+		if len(domains[key]) >= 5 || containsString(domains[key], domain) {
+			continue
+		}
+		domains[key] = append(domains[key], domain)
+	}
+	if err := domainRows.Err(); err != nil {
+		domainRows.Close()
+		return fmt.Errorf("iterate flow endpoint domains: %w", err)
+	}
+	domainRows.Close()
 	for index := range flows {
-		flows[index].Initiator = s.flowEndpoint(flows[index].SensorID, flows[index].InitiatorIP, flows[index].InitiatorPort, identities[flows[index].InitiatorIP])
-		flows[index].Responder = s.flowEndpoint(flows[index].SensorID, flows[index].ResponderIP, flows[index].ResponderPort, identities[flows[index].ResponderIP])
+		flows[index].Initiator = s.flowEndpoint(flows[index].SensorID, flows[index].InitiatorIP, flows[index].InitiatorPort, identities[flows[index].InitiatorIP], domains[flows[index].SensorID+"\x00"+flows[index].InitiatorIP])
+		flows[index].Responder = s.flowEndpoint(flows[index].SensorID, flows[index].ResponderIP, flows[index].ResponderPort, identities[flows[index].ResponderIP], domains[flows[index].SensorID+"\x00"+flows[index].ResponderIP])
 	}
 	return nil
 }
 
-func (s *Store) flowEndpoint(sensorID, address string, port uint16, identity endpointIdentity) contracts.FlowEndpoint {
-	endpoint := contracts.FlowEndpoint{IP: address, Port: port, AssetID: identity.assetID, Name: identity.name, DeviceType: identity.deviceType, Vendor: identity.vendor}
+func (s *Store) flowEndpoint(sensorID, address string, port uint16, identity endpointIdentity, domains []string) contracts.FlowEndpoint {
+	endpoint := contracts.FlowEndpoint{IP: address, Port: port, AssetID: identity.assetID, Name: identity.name, DeviceType: identity.deviceType, Vendor: identity.vendor, Domains: domains}
 	endpoint.ThisDevice = s.isThisDevice(sensorID, address)
 	if endpoint.ThisDevice && (endpoint.DeviceType == "" || endpoint.DeviceType == "unknown") {
 		endpoint.DeviceType = "computer"
@@ -362,6 +388,9 @@ func (s *Store) flowEndpoint(sensorID, address string, port uint16, identity end
 	if !endpoint.Local {
 		endpoint.AssetID = ""
 		endpoint.Name = address
+		if len(endpoint.Domains) > 0 {
+			endpoint.Name = endpoint.Domains[0]
+		}
 		endpoint.DeviceType = "external"
 		endpoint.Vendor = ""
 	}
@@ -378,7 +407,7 @@ func (s *Store) flowEndpoint(sensorID, address string, port uint16, identity end
 func (s *Store) ListAlerts(ctx context.Context, options storage.ListOptions) (contracts.Page[contracts.Alert], error) {
 	limit := normalizedLimit(options.Limit)
 	status := options.Status
-	rows, err := s.pool.Query(ctx, `SELECT a.id,d.rule_id,d.title,d.severity,d.confidence,a.status,COALESCE(d.asset_id,''),d.why,d.recommendation,d.evidence,d.first_occurrence,d.last_occurrence,d.occurrence_count FROM alerts a JOIN detections d ON d.id=a.detection_id WHERE ($1='' OR a.status=$1) ORDER BY d.last_occurrence DESC,a.id DESC LIMIT $2`, status, limit)
+	rows, err := s.pool.Query(ctx, `SELECT a.id,d.rule_id,d.title,d.severity,d.confidence,a.status,COALESCE(d.asset_id,''),d.why,d.recommendation,d.evidence,d.metadata,d.first_occurrence,d.last_occurrence,d.occurrence_count FROM alerts a JOIN detections d ON d.id=a.detection_id WHERE ($1='' OR a.status=$1) ORDER BY d.last_occurrence DESC,a.id DESC LIMIT $2`, status, limit)
 	if err != nil {
 		return contracts.Page[contracts.Alert]{}, fmt.Errorf("list alerts: %w", err)
 	}
@@ -386,12 +415,15 @@ func (s *Store) ListAlerts(ctx context.Context, options storage.ListOptions) (co
 	page := contracts.Page[contracts.Alert]{Items: []contracts.Alert{}}
 	for rows.Next() {
 		var alert contracts.Alert
-		var evidence []byte
-		if err := rows.Scan(&alert.ID, &alert.RuleID, &alert.Title, &alert.Severity, &alert.Confidence, &alert.Status, &alert.AssetID, &alert.Why, &alert.Recommendation, &evidence, &alert.FirstOccurrence, &alert.LastOccurrence, &alert.OccurrenceCount); err != nil {
+		var evidence, metadata []byte
+		if err := rows.Scan(&alert.ID, &alert.RuleID, &alert.Title, &alert.Severity, &alert.Confidence, &alert.Status, &alert.AssetID, &alert.Why, &alert.Recommendation, &evidence, &metadata, &alert.FirstOccurrence, &alert.LastOccurrence, &alert.OccurrenceCount); err != nil {
 			return page, fmt.Errorf("scan alert: %w", err)
 		}
 		if err := json.Unmarshal(evidence, &alert.Evidence); err != nil {
 			return page, fmt.Errorf("decode alert evidence: %w", err)
+		}
+		if err := json.Unmarshal(metadata, &alert.Metadata); err != nil {
+			return page, fmt.Errorf("decode alert metadata: %w", err)
 		}
 		page.Items = append(page.Items, alert)
 	}
@@ -459,7 +491,7 @@ func (s *Store) ListScans(ctx context.Context, options storage.ListOptions) (con
 }
 
 func (s *Store) ListSensors(ctx context.Context) ([]contracts.Sensor, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id,name,version,host,capture_state,last_heartbeat,packet_rate,packet_drops,spool_bytes,clock_drift_ms FROM sensors ORDER BY COALESCE(last_heartbeat,created_at) DESC,id`)
+	rows, err := s.pool.Query(ctx, `SELECT id,name,version,host,capture_state,last_heartbeat,packet_rate,packet_drops,spool_bytes,clock_drift_ms,host_monitor_state,last_host_scan,host_processes_inspected,host_files_inspected,host_memory_regions_inspected,host_coverage FROM sensors ORDER BY COALESCE(last_heartbeat,created_at) DESC,id`)
 	if err != nil {
 		return nil, fmt.Errorf("list sensors: %w", err)
 	}
@@ -467,8 +499,12 @@ func (s *Store) ListSensors(ctx context.Context) ([]contracts.Sensor, error) {
 	sensors := []contracts.Sensor{}
 	for rows.Next() {
 		var sensor contracts.Sensor
-		if err := rows.Scan(&sensor.ID, &sensor.Name, &sensor.Version, &sensor.Host, &sensor.CaptureState, &sensor.LastHeartbeat, &sensor.PacketRate, &sensor.PacketDrops, &sensor.SpoolBytes, &sensor.ClockDriftMS); err != nil {
+		var coverage []byte
+		if err := rows.Scan(&sensor.ID, &sensor.Name, &sensor.Version, &sensor.Host, &sensor.CaptureState, &sensor.LastHeartbeat, &sensor.PacketRate, &sensor.PacketDrops, &sensor.SpoolBytes, &sensor.ClockDriftMS, &sensor.HostMonitorState, &sensor.LastHostScan, &sensor.HostProcessesInspected, &sensor.HostFilesInspected, &sensor.HostMemoryRegionsInspected, &coverage); err != nil {
 			return nil, fmt.Errorf("scan sensor: %w", err)
+		}
+		if err := json.Unmarshal(coverage, &sensor.HostCoverage); err != nil {
+			return nil, fmt.Errorf("decode sensor host coverage: %w", err)
 		}
 		sensors = append(sensors, sensor)
 	}
@@ -530,6 +566,15 @@ func normalizedLimit(limit int) int {
 		return 200
 	}
 	return limit
+}
+
+func containsString(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
 }
 
 func encodeCursor(timestamp time.Time, id string) string {

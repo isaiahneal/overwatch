@@ -3,7 +3,7 @@ GO ?= go
 NPM ?= npm
 COMPOSE ?= docker compose -f deploy/compose/compose.yaml
 
-.PHONY: bootstrap dev test integration lint check e2e demo build clean db-up db-down migrate fmt format-check generate benchmark proto security
+.PHONY: bootstrap dev test integration lint check e2e build clean db-up db-down migrate fmt format-check generate benchmark proto security
 
 bootstrap:
 	$(GO) mod download
@@ -20,9 +20,6 @@ migrate:
 
 dev: db-up
 	@echo "Run 'go run ./cmd/overcast server run' and 'cd web && npm run dev' in separate terminals."
-
-demo: db-up
-	$(GO) run ./cmd/overcast demo run
 
 fmt:
 	gofmt -w $$(find cmd internal pkg migrations fixtures/pcaps -name '*.go' -type f)
@@ -58,7 +55,7 @@ security:
 check: lint test build proto
 	$(GO) test -race ./...
 
-e2e:
+e2e: db-up build
 	cd web && $(NPM) run e2e
 
 build:
