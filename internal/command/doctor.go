@@ -108,8 +108,9 @@ func runDoctor(parent context.Context, environment Environment, cfg config.Confi
 	var filesystem syscall.Statfs_t
 	if err := syscall.Statfs(".", &filesystem); err != nil {
 		add("disk", "warn", err.Error())
+	} else if available, ok := filesystemAvailableBytes(filesystem.Bavail, int64(filesystem.Bsize)); !ok {
+		add("disk", "warn", "filesystem reported an invalid available byte capacity")
 	} else {
-		available := filesystem.Bavail * uint64(filesystem.Bsize)
 		diskStatus := "pass"
 		if cfg.Sensor.SpoolMaxBytes > 0 && available < uint64(cfg.Sensor.SpoolMaxBytes)*2 {
 			diskStatus = "warn"
@@ -130,6 +131,17 @@ func runDoctor(parent context.Context, environment Environment, cfg config.Confi
 		return ExitUnavailable
 	}
 	return ExitOK
+}
+
+func filesystemAvailableBytes(blocks uint64, blockSize int64) (uint64, bool) {
+	if blockSize <= 0 {
+		return 0, false
+	}
+	unsignedBlockSize := uint64(blockSize)
+	if blocks > ^uint64(0)/unsignedBlockSize {
+		return 0, false
+	}
+	return blocks * unsignedBlockSize, true
 }
 
 func doctorSensorTransport(ctx context.Context, cfg config.Config) doctorCheck {

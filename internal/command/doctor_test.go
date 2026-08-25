@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"crypto/tls"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -10,6 +11,30 @@ import (
 
 	"github.com/isaiahneal/overwatch/internal/config"
 )
+
+func TestFilesystemAvailableBytesRejectsInvalidAndOverflowingValues(t *testing.T) {
+	tests := []struct {
+		name      string
+		blocks    uint64
+		blockSize int64
+		want      uint64
+		ok        bool
+	}{
+		{name: "normal", blocks: 1024, blockSize: 4096, want: 4 << 20, ok: true},
+		{name: "maximum", blocks: math.MaxUint64, blockSize: 1, want: math.MaxUint64, ok: true},
+		{name: "zero block size", blocks: 1024, blockSize: 0},
+		{name: "negative block size", blocks: 1024, blockSize: -1},
+		{name: "multiplication overflow", blocks: math.MaxUint64, blockSize: 2},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, ok := filesystemAvailableBytes(test.blocks, test.blockSize)
+			if ok != test.ok || got != test.want {
+				t.Fatalf("filesystemAvailableBytes(%d, %d)=(%d, %t), want (%d, %t)", test.blocks, test.blockSize, got, ok, test.want, test.ok)
+			}
+		})
+	}
+}
 
 func TestDoctorSensorTransportUsesConfiguredTLSCertificate(t *testing.T) {
 	directory := t.TempDir()
