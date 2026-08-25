@@ -66,7 +66,9 @@ The CIDR must be syntactically valid, wholly inside an enabled configured scope,
 private/link-local as permitted, and at most 4096 targets. Loopback is not in the
 default allowlist. Public targets are denied even with a `thorough` profile.
 Check Nmap availability with `doctor`; passive observations do not imply a real
-scan ran.
+scan ran. On macOS, also confirm the loaded server LaunchAgent has
+`/opt/homebrew/bin` or `/usr/local/bin` in `EnvironmentVariables.PATH`; GUI
+shell startup files do not populate a background LaunchAgent's environment.
 
 ## Scan cancellation
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -22,6 +23,12 @@ const (
 	maxXMLOutput = 16 << 20
 	maxStderr    = 64 << 10
 )
+
+var defaultNmapCandidates = []string{
+	"/opt/homebrew/bin/nmap",
+	"/usr/local/bin/nmap",
+	"/usr/bin/nmap",
+}
 
 type Profile struct {
 	Name             string
@@ -84,10 +91,7 @@ type Backend interface {
 func (Runner) Name() string { return "nmap" }
 
 func (runner Runner) Version(ctx context.Context) (string, error) {
-	executable := runner.Executable
-	if executable == "" {
-		executable = "nmap"
-	}
+	executable := resolveNmapExecutable(runner.Executable)
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, executable, "--version")
@@ -164,10 +168,7 @@ func (runner Runner) runBatch(parent context.Context, number int, targets []neti
 	ctx, cancel := context.WithTimeout(parent, profile.Timeout)
 	defer cancel()
 	args := arguments(profile, result.Targets)
-	executable := runner.Executable
-	if executable == "" {
-		executable = "nmap"
-	}
+	executable := resolveNmapExecutable(runner.Executable)
 	command := exec.CommandContext(ctx, executable, args...)
 	prepareCommand(command)
 	stdout := &fixedBuffer{maximum: maxXMLOutput}
@@ -198,6 +199,25 @@ func (runner Runner) runBatch(parent context.Context, number int, targets []neti
 	result.Hosts = parsed.Hosts
 	result.Warnings = append(result.Warnings, parsed.Warnings...)
 	return result
+}
+
+func resolveNmapExecutable(configured string) string {
+	if configured == "" {
+		configured = "nmap"
+	}
+	if executable, err := exec.LookPath(configured); err == nil {
+		return executable
+	}
+	if configured != "nmap" {
+		return configured
+	}
+	for _, candidate := range defaultNmapCandidates {
+		info, err := os.Stat(candidate)
+		if err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+			return candidate
+		}
+	}
+	return configured
 }
 
 func arguments(profile Profile, targets []string) []string {

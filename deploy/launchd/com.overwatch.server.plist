@@ -5,6 +5,10 @@
   <key>Label</key><string>com.overwatch.server</string>
   <key>ProgramArguments</key>
   <array><string>/usr/local/bin/overwatch</string><string>--config</string><string>/usr/local/etc/overwatch.yaml</string><string>server</string><string>run</string></array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>StandardOutPath</key><string>/usr/local/var/log/overwatch-server.log</string>

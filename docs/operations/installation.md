@@ -111,6 +111,8 @@ permission.
 `deploy/launchd` contains separate server and sensor plists. Review every path
 and interface before copying. The server agent can run as the logged-in user;
 the capture daemon requires the privilege appropriate to the chosen interface.
+The server template includes Homebrew and `/usr/local/bin` in its explicit
+`PATH` so background discovery can find Nmap on Apple Silicon and Intel Macs.
 
 ```bash
 sudo cp deploy/launchd/com.overwatch.server.plist /Library/LaunchDaemons/

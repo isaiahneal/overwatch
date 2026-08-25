@@ -82,6 +82,40 @@ func TestFastArgumentsUseBoundedDiscoveryTiming(t *testing.T) {
 	}
 }
 
+func TestResolveNmapExecutableUsesPATH(t *testing.T) {
+	directory := t.TempDir()
+	executable := filepath.Join(directory, "nmap")
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", directory)
+	if got := resolveNmapExecutable(""); got != executable {
+		t.Fatalf("resolved executable=%q want=%q", got, executable)
+	}
+}
+
+func TestResolveNmapExecutableUsesKnownInstallationWhenPATHRestricted(t *testing.T) {
+	directory := t.TempDir()
+	executable := filepath.Join(directory, "nmap")
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	originalCandidates := defaultNmapCandidates
+	defaultNmapCandidates = []string{executable}
+	t.Cleanup(func() { defaultNmapCandidates = originalCandidates })
+	if got := resolveNmapExecutable(""); got != executable {
+		t.Fatalf("resolved executable=%q want=%q", got, executable)
+	}
+}
+
+func TestResolveNmapExecutablePreservesExplicitPath(t *testing.T) {
+	const executable = "/custom/scanner/nmap"
+	if got := resolveNmapExecutable(executable); got != executable {
+		t.Fatalf("resolved executable=%q want=%q", got, executable)
+	}
+}
+
 func TestRunnerRejectsPublicTargetBeforeExecution(t *testing.T) {
 	validator, _ := discovery.NewScopeValidator([]string{"10.0.0.0/8"}, 10)
 	runner := Runner{Executable: "/definitely/not/executed", Scope: validator}
