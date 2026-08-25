@@ -186,9 +186,11 @@ export class APIError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly code?: string,
     readonly requestID?: string,
   ) {
     super(message);
+    this.name = 'APIError';
   }
 }
 
@@ -228,7 +230,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const error = new APIError(
       body.error?.message ?? `Request failed with HTTP ${String(response.status)}`,
       response.status,
-      body.error?.request_id,
+      body.error?.code,
+      body.error?.request_id ?? response.headers.get('X-Request-ID') ?? undefined,
     );
     if (response.status === 401 && path !== '/api/v1/auth/login') notifyUnauthorized();
     throw error;

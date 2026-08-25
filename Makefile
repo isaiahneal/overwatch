@@ -21,7 +21,7 @@ SQLC_VERSION ?= v1.31.1
 GOLANGCI_LINT := $(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 SQLC := $(GO) run github.com/sqlc-dev/sqlc/cmd/sqlc@$(SQLC_VERSION)
 
-OVERWATCH_TEST_DATABASE_URL ?= postgres://overwatch@127.0.0.1:54329/overwatch?sslmode=disable
+OVERWATCH_TEST_DATABASE_URL ?= postgres://overwatch@127.0.0.1:54330/overwatch?sslmode=disable
 INTEGRATION_TEST_PATTERN ?= ^(TestMigrationAndIdempotentVerticalSlice|TestV12.*|TestV13.*)$$
 
 CONTAINER_SERVER_IMAGE ?= overwatch:$(VERSION)
@@ -43,16 +43,25 @@ bootstrap:
 	cd web && $(NPM) ci
 
 db-up:
-	$(COMPOSE) up -d --wait postgres
+	@database_major=""; \
+	if command -v psql >/dev/null 2>&1; then \
+		database_major="$$(psql -X '$(OVERWATCH_TEST_DATABASE_URL)' -Atqc \
+			"SELECT current_setting('server_version_num')::integer / 10000" 2>/dev/null || true)"; \
+	fi; \
+	if test "$$database_major" = "18"; then \
+		echo "PostgreSQL 18 is already ready at the configured test URL"; \
+	else \
+		$(COMPOSE) up -d --wait postgres; \
+	fi
 
 db-down:
 	$(COMPOSE) down
 
 migrate:
-	$(GO) run ./cmd/overwatch migrate up
+	OVERWATCH_DATABASE_URL='$(OVERWATCH_TEST_DATABASE_URL)' $(GO) run ./cmd/overwatch migrate up
 
 dev: db-up
-	@echo "Run 'go run ./cmd/overwatch server run' and 'cd web && npm run dev' in separate terminals."
+	@echo "Run \"OVERWATCH_DATABASE_URL='$(OVERWATCH_TEST_DATABASE_URL)' go run ./cmd/overwatch server run\" and 'cd web && npm run dev' in separate terminals."
 
 fmt: fmt-go fmt-web
 

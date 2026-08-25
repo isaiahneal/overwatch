@@ -1,6 +1,6 @@
 # Overwatch
 
-**Version 1.3.0 — Operational Intelligence Hardening**
+**Version 1.3.1 — Resilient Local Runtime**
 
 Overwatch is a local-first network detection, asset-intelligence, and
 observability platform for networks you own or are explicitly authorized to
@@ -76,12 +76,17 @@ read -r -s PGPASSWORD
 printf '\n'
 export PGPASSWORD
 make db-up
+export OVERWATCH_DATABASE_URL='postgres://overwatch@127.0.0.1:54330/overwatch?sslmode=disable'
 make migrate
 make build
 ./bin/overwatch auth set-password
 export OVERWATCH_OPERATOR_AUTH_ENABLED=1
 ./bin/overwatch server run
 ```
+
+The quick start uses the isolated `overwatch-dev-postgres` Compose volume on
+loopback port 54330. The always-on native service uses port 54329; development
+and release tests must not target that production database.
 
 Open [https://127.0.0.1:7842](https://127.0.0.1:7842) on the host. Loopback is
 the default; the quick start enables the login on that loopback origin. For
@@ -336,6 +341,7 @@ drawer, and fails on uncaught console errors.
 - [Upgrade guide](docs/operations/upgrade.md)
 - [Troubleshooting](docs/operations/troubleshooting.md)
 - [Known limitations](docs/operations/known-limitations.md)
+- [1.3.1 release notes](docs/releases/1.3.1.md)
 - [1.3.0 release notes](docs/releases/1.3.0.md)
 - [1.2.0 release notes](docs/releases/1.2.0.md)
 - [Suricata deployment profile](deploy/suricata/README.md)

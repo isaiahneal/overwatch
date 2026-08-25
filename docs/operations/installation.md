@@ -7,7 +7,9 @@ live capture so the intended interface and privilege boundary are explicit.
 
 - Go 1.27.x.
 - Node.js 26.7.x and npm 11.x for the web console.
-- Docker Desktop/Engine with Compose for PostgreSQL 18.6.
+- PostgreSQL 18.6. Compose is provided for development; an always-on
+  installation must supervise PostgreSQL independently from the server and
+  sensor.
 - Nmap 7.9x for active service enrichment. Passive paths do not require it.
 - `arp-scan` is optional for fast discovery on one directly attached IPv4
   network.
@@ -141,10 +143,15 @@ read -r -s PGPASSWORD
 printf '\n'
 export PGPASSWORD
 make db-up
+export OVERWATCH_DATABASE_URL='postgres://overwatch@127.0.0.1:54330/overwatch?sslmode=disable'
 make migrate
 make build
 ./bin/overwatch --json doctor
 ```
+
+This source bootstrap uses the isolated `overwatch-dev-postgres` volume on
+loopback port 54330. Keep the always-on PostgreSQL 18 service on port 54329 and
+never aim development, E2E, integration, or benchmark commands at it.
 
 The built `overwatch` and `overwatch-server` executables contain the optimized
 web console and canonical OpenAPI document. They can be launched from an
@@ -239,6 +246,39 @@ For short-lived automation, `OVERWATCH_SESSION_TOKEN`,
 `OVERWATCH_SESSION_USER_AGENT`, and `OVERWATCH_CSRF_TOKEN` remain an explicit
 override. Supply the exact bound User-Agent and keep these bearer-equivalent
 values out of arguments, logs, and configuration files.
+
+## Persistent PostgreSQL on macOS
+
+The Compose database is convenient for development, but an always-on macOS
+installation must not make its durable store depend on the Docker Desktop UI
+lifecycle. `restart: unless-stopped` restarts a container only while the Docker
+engine itself is available. If Docker Desktop is quit, separately managed
+server and sensor LaunchAgents remain alive while every database-backed request
+fails and sensor evidence accumulates in the bounded spool.
+
+Install PostgreSQL 18 from a maintained package and run it as its own login or
+system service. Homebrew provides the supported major line:
+
+```bash
+brew install postgresql@18
+```
+
+Configure its dedicated cluster to listen only on `127.0.0.1:54329`, require
+SCRAM authentication for TCP roles, and leave any unrelated PostgreSQL major
+and data directory untouched. Create the `overwatch` role/database, restore a
+verified custom-format dump when migrating an existing installation, and then
+enable supervision:
+
+```bash
+brew services start postgresql@18
+/opt/homebrew/opt/postgresql@18/bin/pg_isready -h 127.0.0.1 -p 54329
+```
+
+Intel Homebrew installations use `/usr/local/opt` instead. Confirm the
+connected server reports PostgreSQL 18.6, migration status is current, and
+`/readyz` succeeds before stopping the old Compose container. Keep its named
+volume and the verified migration dump until rollback acceptance is complete.
+Never point PostgreSQL 18 directly at a PostgreSQL 16 data directory.
 
 ## macOS replay-only and live-capture builds
 

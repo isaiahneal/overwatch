@@ -1,4 +1,4 @@
-# Known limitations — 1.3.0
+# Known limitations — 1.3.1
 
 These are release boundaries, not hidden production claims.
 

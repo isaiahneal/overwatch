@@ -4,6 +4,23 @@ All notable changes to Overwatch are documented here.
 
 ## Unreleased
 
+## 1.3.1 — Resilient Local Runtime — 2026-08-25
+
+- Decoupled the installed macOS control plane from Docker Desktop by documenting
+  and deploying PostgreSQL 18 as an independently supervised, loopback-only
+  native service; quitting Docker no longer takes the console or sensor store
+  offline.
+- Made the operator-session gate retry transient failures, retain a useful
+  failure state during manual reconnects, disable duplicate retries, and render
+  the sanitized request ID returned by the control plane.
+- Preserved structured API error codes and request IDs, including the response
+  header fallback used when an upstream error body is unavailable.
+- Stopped presenting database/network failures during login as rejected
+  passwords while keeping authentication and rate-limit errors distinct.
+- Split the development, integration, E2E, and benchmark database onto a
+  dedicated loopback port and named volume so release tooling cannot reuse the
+  native production database by default.
+
 ## 1.3.0 — Operational Intelligence Hardening — 2026-08-25
 
 - Added a durable, rotation-aware Suricata EVE follower with atomic checkpoints,

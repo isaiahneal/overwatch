@@ -225,7 +225,7 @@ export function App() {
           </span>
           <span>
             <strong>Overwatch</strong>
-            <small>Overwatch · v1.3.0</small>
+            <small>Overwatch · v1.3.1</small>
           </span>
           <button
             type="button"

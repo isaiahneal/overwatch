@@ -5,11 +5,14 @@ Start with:
 ```bash
 overwatch --json doctor
 overwatch sensor status
-docker compose -f deploy/compose/compose.yaml ps
+brew services info postgresql@18
 overwatch migrate status
 overwatch auth status
 overwatch dataset list
 ```
+
+For the isolated development database, use
+`docker compose -f deploy/compose/compose.yaml ps` instead.
 
 `doctor` is read-only. It checks platform, typed/redacted config, capture
 capability/interfaces, explicit placement and blind spots, Nmap version,
@@ -69,10 +72,17 @@ generate current subject alternative names.
 
 ## PostgreSQL connection fails
 
-- Confirm the container is healthy and port 54329 is not occupied.
+- Check `/readyz`; `/healthz` only proves that the control-plane process is
+  alive and intentionally does not mask a database outage.
+- For an independently supervised macOS database, inspect
+  `brew services info postgresql@18` and run the PostgreSQL 18 `pg_isready`
+  binary against `127.0.0.1:54329`.
+- For a development Compose database, confirm both the Docker engine and the
+  `overwatch-dev-postgres` container on 127.0.0.1:54330 are healthy. A container
+  restart policy cannot recover while the engine is stopped.
 - Compare `OVERWATCH_DATABASE_URL` with the redacted effective config.
 - Do not use the host's unrelated PostgreSQL 16 client/server as evidence that
-  the container database is version 18; query the connected server.
+  the production database is version 18; query the connected server.
 - Never delete the named volume as a first troubleshooting step.
 
 ## Live capture is replay-only

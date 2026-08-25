@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, formatBytes, relativeTime, setCSRFToken } from './api';
+import type { APIError } from './api';
 
 afterEach(() => {
   setCSRFToken(undefined);
@@ -72,6 +73,49 @@ describe('authenticated request behavior', () => {
 
     await expect(api.summary()).rejects.toMatchObject({ status: 401 });
     expect(unauthorized).toHaveBeenCalledOnce();
+  });
+
+  it('preserves structured error codes and request IDs', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          error: {
+            code: 'internal_error',
+            message: 'request failed',
+            request_id: 'body-request-id',
+          },
+        }),
+        {
+          status: 503,
+          headers: { 'Content-Type': 'application/json', 'X-Request-ID': 'header-request-id' },
+        },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(api.session()).rejects.toEqual(
+      expect.objectContaining<Partial<APIError>>({
+        name: 'APIError',
+        status: 503,
+        code: 'internal_error',
+        requestID: 'body-request-id',
+      }),
+    );
+  });
+
+  it('uses the response request ID when an error body is unavailable', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response('upstream unavailable', {
+        status: 503,
+        headers: { 'X-Request-ID': 'header-request-id' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(api.session()).rejects.toMatchObject({
+      status: 503,
+      requestID: 'header-request-id',
+    });
   });
 });
 

@@ -22,6 +22,22 @@ pending migrations. Database-backed `auth` and `dataset` commands inspect the
 ledger without changing it and refuse to run until the schema is current, with
 instructions to review `migrate status` and run `migrate up`.
 
+## Upgrade from 1.3.0 to 1.3.1
+
+Version 1.3.1 does not change the database schema; migration 12 remains current.
+Back up PostgreSQL and the sensor spool, build and install all v1.3.1 binaries,
+restart the control plane and sensor, and verify the exact binary revision plus
+`/readyz` before resuming normal operation.
+
+An always-on macOS installation whose database still runs in Compose should
+move PostgreSQL 18 to an independently supervised native service. Quiesce the
+sensor and server, take and validate a custom-format logical dump, stop the
+Compose container without deleting its named volume, restore into a clean
+PostgreSQL 18 cluster, and validate migration status, core row counts, operator
+authentication, and sensor replay before considering the move complete. Keep
+the dump and stopped named volume through rollback acceptance. The detailed
+macOS service boundary is documented in the installation guide.
+
 ## Upgrade from 1.2.0 to 1.3.0
 
 Version 1.3 adds four forward-only migrations and moves the schema from level

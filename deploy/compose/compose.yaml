@@ -1,4 +1,4 @@
-name: overwatch
+name: overwatch-dev
 services:
   postgres:
     image: postgres:18.6-alpine@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2
@@ -8,7 +8,7 @@ services:
       POSTGRES_USER: overwatch
       POSTGRES_PASSWORD: "${PGPASSWORD:?Set PGPASSWORD to the local database password}"
     ports:
-      - "127.0.0.1:54329:5432"
+      - "127.0.0.1:54330:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U overwatch -d overwatch"]
       interval: 2s
@@ -21,4 +21,4 @@ services:
 
 volumes:
   overwatch-postgres:
-    name: overwatch-postgres
+    name: overwatch-dev-postgres

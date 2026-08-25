@@ -16,6 +16,10 @@ make dev
 
 `make dev` prints the two explicit processes rather than hiding them inside an
 opaque supervisor: run the Go server and Vite in separate terminals. The
+development Compose stack uses the dedicated `overwatch-dev-postgres` volume on
+127.0.0.1:54330; `make migrate`, integration, E2E, and database benchmarks use
+that test URL by default and must never be redirected at the native production
+database on 54329. The
 production build stages `web/dist` into the Go package and embeds it in the
 control-plane binaries. For a focused static-file test without Vite, set
 `OVERWATCH_WEB_ROOT` to an alternate built console directory before starting
@@ -31,7 +35,7 @@ production runtime and there is no duplicate Python business logic.
 | Command | Verifies |
 |---|---|
 | `make test` | Go unit/fuzz-seed tests and Vitest components |
-| `make integration` | Starts PostgreSQL 18, then runs empty/upgrade migration and v1.2/v1.3 integration slices |
+| `make integration` | Reuses a ready configured PostgreSQL 18 service or starts Compose, then runs empty/upgrade migration and v1.2/v1.3 integration slices |
 | `make integration-test` | Runs the same tests against `OVERWATCH_TEST_DATABASE_URL` without managing the database |
 | `make lint-go` | Pinned curated golangci-lint correctness/security rules and Go formatting |
 | `make lint` | Go lint plus ESLint, Prettier, and strict TypeScript |

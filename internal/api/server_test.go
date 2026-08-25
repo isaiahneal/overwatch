@@ -363,7 +363,7 @@ func TestEmbeddedConsoleAndOpenAPIServeOutsideRepository(t *testing.T) {
 		t.Fatalf("embedded SPA fallback status=%d body=%s", spa.Code, spa.Body.String())
 	}
 	contract := request("/api/v1/openapi.yaml")
-	if contract.Code != http.StatusOK || contract.Header().Get("Content-Type") != "application/yaml" || !strings.Contains(contract.Body.String(), "openapi: 3.1.0") || !strings.Contains(contract.Body.String(), "version: 1.3.0") {
+	if contract.Code != http.StatusOK || contract.Header().Get("Content-Type") != "application/yaml" || !strings.Contains(contract.Body.String(), "openapi: 3.1.0") || !strings.Contains(contract.Body.String(), "version: 1.3.1") {
 		t.Fatalf("embedded OpenAPI status=%d type=%q body=%s", contract.Code, contract.Header().Get("Content-Type"), contract.Body.String())
 	}
 }

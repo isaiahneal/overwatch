@@ -60,6 +60,37 @@ body.asset-drawer-open {
   text-align: center;
 }
 
+.auth-error-diagnostic {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.auth-error-diagnostic > p:not(.eyebrow) {
+  max-width: 390px;
+  margin: 0;
+  color: var(--text-muted);
+  line-height: 1.6;
+}
+
+.auth-error .auth-request-id {
+  font-size: 11px;
+}
+
+.auth-request-id code {
+  display: inline-block;
+  margin-left: 4px;
+  color: var(--text-normal);
+  font-size: inherit;
+  overflow-wrap: anywhere;
+}
+
+.auth-error > .primary-button {
+  min-width: 142px;
+  margin-top: 8px;
+}
+
 .auth-brand {
   display: flex;
   align-items: center;
