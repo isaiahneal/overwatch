@@ -9,20 +9,22 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
-import type { Alert, Asset, Flow, ScanRun, Sensor, Summary } from '../lib/api';
+import type { Alert, Asset, Flow, Investigation, ScanRun, Sensor, Summary } from '../lib/api';
 import { api, relativeTime } from '../lib/api';
 import { queryKeys } from '../lib/queries';
 import { Topology } from '../components/Topology';
 import { DeviceIcon } from '../components/DeviceIcon';
 import { ThisDeviceBadge } from '../components/ThisDeviceBadge';
+import { CoverageBanner } from '../components/CoverageBanner';
 
-type PageName = 'overview' | 'assets' | 'flows' | 'alerts' | 'scans' | 'sensors';
+type PageName = 'overview' | 'investigations' | 'assets' | 'flows' | 'alerts' | 'scans' | 'sensors';
 
 interface OverviewProps {
   summary: Summary;
   assets: Asset[];
   flows: Flow[];
   alerts: Alert[];
+  investigations: Investigation[];
   scans: ScanRun[];
   sensors: Sensor[];
   navigate: (page: PageName) => void;
@@ -34,6 +36,7 @@ export function Overview({
   assets,
   flows,
   alerts,
+  investigations,
   scans,
   sensors,
   navigate,
@@ -84,6 +87,8 @@ export function Overview({
         </div>
       )}
 
+      <CoverageBanner sensors={sensors} />
+
       <section className="metrics-grid" aria-label="Network summary">
         <Metric
           icon={NetworkIcon}
@@ -95,15 +100,15 @@ export function Overview({
         />
         <Metric
           icon={CircleAlert}
-          label="Open signals"
-          value={summary.open_alerts}
+          label="Open investigations"
+          value={investigations.length}
           detail={
-            summary.critical_alerts
-              ? `${String(summary.critical_alerts)} critical`
-              : 'No critical alerts'
+            investigations.some((item) => item.risk_score >= 80)
+              ? `${String(investigations.filter((item) => item.risk_score >= 80).length)} critical priority`
+              : `${String(summary.open_alerts)} supporting signals`
           }
           tone="amber"
-          onClick={() => navigate('alerts')}
+          onClick={() => navigate('investigations')}
         />
         <Metric
           icon={Activity}
@@ -143,38 +148,43 @@ export function Overview({
 
         <article className="panel signal-panel">
           <PanelHeader
-            eyebrow="Explainable detections"
-            title="Signals requiring attention"
+            eyebrow="Correlated evidence"
+            title="Investigations requiring attention"
             action="View all"
-            onAction={() => navigate('alerts')}
+            onAction={() => navigate('investigations')}
           />
           <div className="signal-list">
-            {alerts.slice(0, 5).map((alert) => (
+            {investigations.slice(0, 5).map((investigation) => (
               <button
                 type="button"
                 className="signal-row"
-                key={alert.id}
-                onClick={() => navigate('alerts')}
+                key={investigation.id}
+                onClick={() => navigate('investigations')}
               >
-                <span className={`severity-bar ${alert.severity}`} />
+                <span
+                  className={`severity-bar ${investigation.risk_score >= 80 ? 'critical' : investigation.risk_score >= 60 ? 'high' : investigation.risk_score >= 35 ? 'medium' : 'low'}`}
+                />
                 <span className="signal-copy">
-                  <strong>{alert.title}</strong>
-                  <span>
-                    {alert.metadata?.analyst === 'Maxine' ? 'Maxine · ' : ''}
-                    {alert.why}
-                  </span>
+                  <strong>{investigation.title}</strong>
+                  <span>{investigation.summary}</span>
                 </span>
                 <span className="signal-meta">
-                  <i className={`severity-dot ${alert.severity}`} />
-                  {alert.severity}
-                  <small>{relativeTime(alert.last_occurrence)}</small>
+                  <i
+                    className={`severity-dot ${investigation.risk_score >= 80 ? 'critical' : investigation.risk_score >= 60 ? 'high' : 'medium'}`}
+                  />
+                  risk {investigation.risk_score}
+                  <small>{relativeTime(investigation.last_seen)}</small>
                 </span>
               </button>
             ))}
-            {alerts.length === 0 && (
+            {investigations.length === 0 && (
               <EmptyLine
                 icon={ShieldCheck}
-                text="No open signals. Overwatch will explain changes here."
+                text={
+                  alerts.length
+                    ? `${String(alerts.length)} signals are retained; none currently form an open investigation.`
+                    : 'No open investigations. Overwatch will correlate meaningful changes here.'
+                }
               />
             )}
           </div>

@@ -1,8 +1,9 @@
 config_version: 1
 server:
-  # Listen on every IPv4 interface so trusted devices on the LAN can use the console.
-  listen_address: "0.0.0.0:7842"
-  # The local CLI uses this URL; browsers on other devices use this host's LAN address.
+  # Loopback is the safe default. A non-loopback address is rejected unless
+  # operator authentication is enabled and an operator password is initialized.
+  listen_address: "127.0.0.1:7842"
+  # Change this to the authenticated HTTPS LAN URL when deliberately enabling LAN access.
   public_base_url: "https://127.0.0.1:7842"
   # Generated on first start when both files are absent; replace with a trusted pair if available.
   tls_certificate_file: "data/tls/overwatch.crt"
@@ -17,12 +18,18 @@ database:
 sensor:
   id: "sensor-local"
   name: "Local sensor"
+  # Placement is explicit and is not inferred from promiscuous mode. Supported:
+  # host-local, gateway, bridge, mirror-port, pcap-replay, adapter-import, unknown.
+  coverage_mode: "host-local"
   control_plane_url: "https://127.0.0.1:7842"
   spool_directory: "data/spool"
   spool_max_bytes: 67108864
   queue_capacity: 2048
 capture:
   interface: ""
+  # Disabled by default. Enable only when the selected interface/placement
+  # requires reception of frames not addressed to the sensor host.
+  promiscuous: false
   payload_retention: false
   http_metadata: false
 authorized_scopes:
@@ -48,9 +55,19 @@ scan_profiles:
 detections:
   rules:
     asset.new: true
+    asset.returned_after_absence: true
+    asset.identity_changed: true
+    asset.role_mismatch: true
     service.new: true
+    service.version_changed: true
+    service.disappeared: true
     identity.ip_conflict: true
     sensor.packet_drops: true
+    network.gateway_mac_changed: true
+    network.new_dhcp_server: true
+    network.dns_server_changed: true
+    network.arp_conflict: true
+    network.new_ipv6_router_advertisement: true
     # Informational policy match; country is not a maliciousness verdict.
     network.watched_country: true
     network.suspicious_egress_port: true
@@ -58,6 +75,17 @@ detections:
     network.destination_fanout: true
     network.dns_tunnel_pattern: true
     network.nxdomain_burst: true
+    network.new_domain_for_asset: true
+    network.new_asn_for_asset: true
+    network.rare_destination: true
+    network.large_egress_deviation: true
+    network.new_protocol_for_asset: true
+    network.unusual_time_of_day: true
+    network.encrypted_dns_observed: true
+    tls.new_fingerprint_for_asset: true
+    tls.rare_fingerprint: true
+    tls.fingerprint_changed: true
+    suricata.alert: true
     privacy.ad_identifier_movement: true
     host.privilege_mismatch: true
     host.suspicious_executable: true
@@ -83,6 +111,12 @@ telemetry:
   enabled: true
   path: "/metrics"
 authentication:
+  # Browser/operator authentication is optional for loopback and mandatory for
+  # any non-loopback bind. Initialize it with `overwatch auth set-password`.
+  operator_enabled: false
+  session_ttl: 12h
+  max_sessions: 8
+  # Sensor bearer authentication remains separate from browser sessions.
   sensor_tokens: {}
 ai:
   enabled: false
@@ -98,6 +132,26 @@ enrichment:
     # Optional local MaxMind-compatible city database. No IPs leave this host.
     database_path: "data/geoip/dbip-city-lite.mmdb"
     source: "DB-IP Lite"
+  # ASN/OUI/cloud runtime matching uses local files loaded at server startup.
+  # Imports atomically replace these paths and preserve the prior valid file on
+  # failure. The managed PSL file is validated but v1.2 runtime uses x/net's
+  # embedded PSL rather than hot-loading it.
+  asn:
+    path: "data/enrichment/asn.mmdb"
+    source: "operator-imported MaxMind-compatible ASN MMDB"
+  oui:
+    path: "data/enrichment/oui.csv"
+    source: "IEEE Registration Authority"
+  public_suffix:
+    path: "data/enrichment/public_suffix_list.dat"
+    source: "publicsuffix.org"
+  cloud_ranges:
+    path: "data/enrichment/cloud-ranges.json"
+    source: "official provider ranges"
+  max_dataset_bytes: 268435456
+  # A validated file remains usable after this point, but is reported stale
+  # until the next successful import or update.
+  dataset_max_age: 720h
 threat_intelligence:
   # Local operator policy. Matching requires the local GeoIP database and is
   # approximate; it does not classify every host or person in a country as hostile.

@@ -184,5 +184,24 @@ func TestReplayPCAPIsIdempotent(t *testing.T) {
 
 func FuzzDecode(f *testing.F) {
 	f.Add([]byte{0, 1, 2, 3})
-	f.Fuzz(func(t *testing.T, data []byte) { _, _ = Decode(data, time.Unix(1, 0), DecodeOptions{SensorID: "fuzz"}) })
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 1<<20 {
+			return
+		}
+		_, _ = Decode(data, time.Unix(1, 0), DecodeOptions{SensorID: "fuzz"})
+	})
+}
+
+func FuzzTLSClientHello(f *testing.F) {
+	f.Add([]byte{22, 3, 3, 0, 4, 1, 0, 0, 0})
+	f.Add([]byte("not a TLS record"))
+	f.Fuzz(func(t *testing.T, payload []byte) {
+		if len(payload) > 1<<20 {
+			return
+		}
+		name := tlsClientHelloServerName(payload)
+		if len(name) > 253 || strings.ContainsAny(name, "\x00 /\\") {
+			t.Fatalf("unsafe SNI returned %q", name)
+		}
+	})
 }

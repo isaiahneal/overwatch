@@ -3,11 +3,12 @@
 ## Scope and trust boundaries
 
 Overwatch handles security-sensitive network metadata. This release assumes one
-operator on a trusted private network, a host firewall that limits the control
-plane to that network, PostgreSQL on a trusted host/network, and sensors running
-only on networks the operator owns or is authorized to monitor. A compromised
-host, same-network client, or database administrator is outside the protection
-provided by the application itself.
+operator, PostgreSQL on a trusted host/network, and sensors running only on
+networks the operator owns or is authorized to monitor. The control plane binds
+to loopback by default; an intentional trusted-LAN bind requires the initialized
+single-operator login as well as a host/network firewall. A compromised host or
+database administrator remains outside the protection provided by the
+application itself.
 
 The privileged capture/host-inspection process, unprivileged control plane,
 PostgreSQL, browser, scanner subprocess, and optional external telemetry
@@ -26,14 +27,19 @@ fingerprint, host metadata, and API input are untrusted.
 | Packet payload leakage | Payload bytes are never copied into normalized events; config rejects payload retention | DNS names and network relationships remain sensitive metadata |
 | Application over-attribution | Narrow domain matches carry confidence/basis; APNs is labeled as shared push infrastructure rather than definitive iMessage; opaque HTTPS is not classified | Domains and infrastructure change; VPN/CDN/proxy paths and shared services can still mislead |
 | Country over-attribution | Country policy requires local MMDB evidence, is labeled approximate, and recommends domain/process/CDN/VPN verification before action | IP registration is not endpoint ownership, route path, user nationality, or malicious intent |
+| ASN/cloud over-attribution | Local prefix matches retain dataset/version, network prefix, confidence, and basis and are scored only as context | Provider ownership does not establish the tenant, application, or benign/malicious intent; stale datasets can misclassify |
+| DNS attribution contamination | Flow relation is sensor/client scoped, TTL aware, time bounded, and ranks exact TLS/QUIC naming above DNS history | Encrypted DNS, ECH, incomplete visibility, shared clients, and CDN reuse can leave attribution missing or ambiguous |
+| JA4 over-attribution | JA4 is retained with source, asset/endpoints, time, counts, and explicit caveat; novelty waits for baseline context | JA4 is not application identity and may change legitimately or be shared by unrelated software |
 | Advertising-ID privacy leakage | Raw IDFA/GAID/AAID fields are rejected at validation and storage; only bounded one-way fingerprints from an upstream adapter are correlated and retained | Stable hashes remain linkable and can reflect adapter error, shared/restored profiles, or asset misattribution |
 | Malformed Nmap XML | 16 MiB stdout cap, 64 KiB stderr cap, only Nmap's exact inert `DOCTYPE nmaprun` is stripped, every other DTD/entity is rejected, strict XML parser, address/port validation, fuzz fixtures | Nmap itself remains a privileged external dependency if deployed incorrectly |
-| Malformed Zeek/Suricata JSON | 1 MiB record cap, typed parsers, required fields, version/source attribution, unknown-field tolerance, fixtures and fuzzing | File import currently stops on the first malformed line; batch quarantine UX remains future work |
-| Sensor impersonation | HTTPS transport plus optional per-sensor high-entropy bearer token; only SHA-256 token hashes in config; constant-time comparison | The locally trusted server certificate does not provide sensor identity; per-sensor mTLS is deferred and untrusted remote use is unsupported |
+| Malformed Zeek/Suricata JSON | 1 MiB record cap, typed parsers, bounded arrays/metadata, required fields, version/source attribution, unknown-field tolerance, observable decode failures, quarantine, fixtures, and fuzzing | Bounded quarantine context is diagnostic metadata, not a full raw-event archive; hostile dependency input remains a parser risk |
+| Sensor impersonation | HTTPS transport plus required per-sensor high-entropy bearer token; only SHA-256 token hashes in config; constant-time comparison | The locally trusted server certificate does not provide sensor identity; per-sensor mTLS is deferred and untrusted remote use is unsupported |
 | Replay attacks | Unique event ID and idempotency key make replay state-safe | A captured bearer token can submit new unique events until revoked; certificate enrollment/expiry is deferred |
 | Enrollment token abuse | Schema requires enrollment expiration and one-time consumption fields | Enrollment API and certificate issuance are not implemented in this release |
 | API token theft | No default token; plaintext sensor token is environment-only and logs redact config | OS process/environment access can reveal a token; use host permissions and rotate on suspicion |
-| CSRF | Unsafe methods reject cross-site fetch metadata and mismatched Origin; JSON content type required | Non-browser clients without Origin are allowed by design; trusted-network clients can reach the unauthenticated operator API |
+| Operator credential attack | Argon2id encoded passwords with random salt, generic login failures, body limits, per-client login throttling, and audited success/failure | One operator means no per-action authorization tiers; host/database compromise can bypass the login boundary |
+| Session theft | Cryptographically random opaque token; only token hash stored; bounded count, expiration, revocation, user-agent binding, `Secure`/`HttpOnly`/`SameSite=Strict` cookie | Theft from the live browser/host can remain useful until expiration or revocation; no remote device-management workflow exists |
+| CSRF | Unsafe browser methods require same-origin HTTPS, same-site fetch metadata, JSON, and a matching CSRF cookie/header token | CLI/non-browser use requires explicit session/CSRF credentials; XSS inside the origin would still cross this boundary |
 | XSS via hostnames/banners | React escapes text; JSON encoding; no raw HTML rendering; strict self-only CSP and `nosniff` | Future rich rendering must retain this boundary |
 | SQL injection | All runtime values are pgx parameters; migration/retention identifiers are static code constants | Review any future dynamic report/query builder carefully |
 | Command injection | Scanner uses `exec.CommandContext` argument vectors; targets are parsed IP values; no shell or raw-argument passthrough | The configured executable path is administrator-controlled configuration |
@@ -43,7 +49,7 @@ fingerprint, host metadata, and API input are untrusted.
 | Unbounded ingestion | Request/body caps, token bucket, schema/time validation, bounded SSE, bounded scanner queue, bounded sensor flow/spool state | Rate limiter is process-local and not a distributed quota (appropriate for one local server) |
 | Storage exhaustion | Spool byte maximum rejects newest evidence; output caps; retention job; disk warning in doctor | PostgreSQL disk quota/monitoring is an operator responsibility |
 | Log injection and secret leakage | Structured slog fields, sanitized request IDs, no request bodies/tokens logged, redacted config endpoint | External dependency logs must be reviewed separately |
-| Public control-plane exposure | Listen addresses must be explicit; documentation requires trusted-LAN firewalling and prohibits public ingress | The default wildcard bind has no operator authentication; a firewall or network misconfiguration can expose sensitive metadata and mutation endpoints |
+| Public control-plane exposure | Loopback default; non-loopback config requires enabled auth and server startup requires initialized credentials; HTTPS and firewall guidance; public ingress prohibited | Single-operator authentication is not public-internet hardening, and a firewall/reverse-proxy mistake can still increase attack surface |
 | Sensitive metadata leakage | Local storage, conservative extraction, domain redaction option, no cloud telemetry, AI disabled | Exports are plaintext and inherit destination filesystem permissions |
 | AI-provider leakage | AI configuration is rejected when enabled in this release; deterministic summaries only | Provider-neutral audited/redacted transmission is future work |
 | Dependency compromise | Exact Go/npm versions and npm lock; pinned PostgreSQL digest; CI audit and local govulncheck command; minimal container user | Container base image tags are not digest-pinned yet; SBOM tool unavailable in this environment |
@@ -58,11 +64,13 @@ length bounds are replaced. The server uses header/read/idle limits; SSE
 intentionally has no global write timeout and owns its heartbeat/cancellation
 lifecycle.
 
-There is no cookie/session authentication in this release. The wildcard bind is
-for a single operator's trusted private network and must be paired with host or
-network firewalling. Internet-facing or multi-user control-plane deployment
-requires a publicly trusted certificate, real principal authentication, secure
-sessions, authorization, and CSRF tokens and is not supported by this release.
+Operator authentication uses one Argon2id password and expiring opaque sessions.
+Only a session hash and CSRF hash are stored. The session cookie is `Secure`,
+`HttpOnly`, path `/`, and `SameSite=Strict`; the readable CSRF cookie must match
+the request header. Login/session bootstrap and minimal health endpoints are
+public, while the console, REST, SSE, metrics, configuration, OpenAPI, and scan
+controls are protected when authentication is enabled. This is a trusted-LAN
+boundary, not support for internet-facing or multi-user deployment.
 
 ## Scanner safety invariants
 

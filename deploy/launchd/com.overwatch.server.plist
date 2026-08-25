@@ -2,7 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <!-- Keep the referenced config on loopback unless operator authentication
+       has been initialized and deliberately enabled for an explicit LAN bind. -->
   <key>Label</key><string>com.overwatch.server</string>
+  <!-- This LaunchDaemon must not inherit launchd's root identity. Create the
+       dedicated non-admin account and writable state/log paths documented in
+       docs/operations/installation.md before bootstrapping the service. -->
+  <key>UserName</key><string>overwatch</string>
+  <key>WorkingDirectory</key><string>/usr/local/var/lib/overwatch</string>
   <key>ProgramArguments</key>
   <array><string>/usr/local/bin/overwatch</string><string>--config</string><string>/usr/local/etc/overwatch.yaml</string><string>server</string><string>run</string></array>
   <key>EnvironmentVariables</key>

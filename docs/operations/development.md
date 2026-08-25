@@ -16,7 +16,11 @@ make dev
 
 `make dev` prints the two explicit processes rather than hiding them inside an
 opaque supervisor: run the Go server and Vite in separate terminals. The
-production build serves `web/dist` from the Go control plane.
+production build stages `web/dist` into the Go package and embeds it in the
+control-plane binaries. For a focused static-file test without Vite, set
+`OVERWATCH_WEB_ROOT` to an alternate built console directory before starting
+the server; an explicitly configured missing directory fails visibly instead
+of silently falling back to another checkout.
 
 The repository has one Go module at the root and an isolated `web/go.mod` so Go
 tooling does not traverse JavaScript dependency fixtures. Python is not a
@@ -27,25 +31,42 @@ production runtime and there is no duplicate Python business logic.
 | Command | Verifies |
 |---|---|
 | `make test` | Go unit/fuzz-seed tests and Vitest components |
-| `make integration` | Empty-schema migration, ingestion, concurrency, identity actions, retention on PostgreSQL 18 |
-| `make lint` | Go vet/gofmt and ESLint/Prettier/strict TypeScript |
-| `make check` | Lint, unit, production builds, protobuf syntax, Go race tests |
+| `make integration` | Starts PostgreSQL 18, then runs empty/upgrade migration and v1.2 integration slices |
+| `make integration-test` | Runs the same tests against `OVERWATCH_TEST_DATABASE_URL` without managing the database |
+| `make lint-go` | Pinned curated golangci-lint correctness/security rules and Go formatting |
+| `make lint` | Go lint plus ESLint, Prettier, and strict TypeScript |
+| `make generated-check` | Regenerates sqlc/OpenAPI output in isolation and rejects drift |
+| `make check` | Lint, generated code, unit, production builds, protobuf syntax, and Go race tests |
 | `make e2e` | Chromium desktop/mobile, Axe, core asset flow, console errors |
-| `make benchmark` | Flow update/serialization and synthetic PCAP replay |
+| `make benchmark` | Flow update/serialization, 1k/10k/100k capacity workloads, synthetic PCAP replay, and Suricata parsing |
+| `make benchmark-db` | PostgreSQL DNS/evidence/timeline/search scale cases and representative query plans |
 | `make security` | govulncheck 1.7.0 and high-severity npm audit |
-| `make build` | CLI, server, sensor, and optimized frontend artifacts |
+| `make build` | CLI, server, replay-only sensor, and optimized frontend artifacts |
+| `make build-sensor-replay` | Explicit no-libpcap sensor artifact |
+| `make build-sensor-live` | Explicit CGO/libpcap live sensor artifact |
+| `make container-build` | Server and replay-only sensor images |
+| `make release-check` | Full integration/E2E/security/benchmark/live/container local release acceptance |
 
 The database integration test creates a unique PostgreSQL schema and drops only
 that schema after completion. It verifies an empty migration, duplicate replay,
 one strong identity under concurrent updates, bidirectional flow counters,
 service/detection creation, reversible merge/split, foreign-key behavior, and
-retention preview/application.
+retention preview/application. The v1.2 slices add prior-level upgrade,
+Suricata/Community ID replay, baseline maturity and volume/role/infrastructure
+rules, investigation correlation, suppressions, scan-diff persistence,
+authentication expiration/revocation, search bounds, and local enrichment
+transactions.
 
-Parser coverage includes table-driven units and fuzz targets for normalized
-events, packet decoding, Nmap XML, and Zeek JSON. Spool tests cover capacity,
-ordering, corruption quarantine, and replay. Scanner tests cover public target
-denial, argument construction, XML declarations/malformed input, and process
-group cancellation.
+Parser coverage includes table-driven units and native fuzz targets for
+normalized events, packet metadata/TLS decoding, Nmap XML, Suricata EVE, Zeek
+JSON, spool record decoding, domain normalization, ASN MMDB and OUI/cloud
+dataset parsing, public-suffix/update-source validation, opaque session-token
+parsing, and Argon2 encoding. Fuzz functions and the
+production parsers bound hostile input, and normal `go test` runs their
+deterministic seed corpus rather than an unbounded campaign. Spool tests cover
+capacity, ordering, corruption quarantine, and replay. Scanner tests cover
+public target denial, argument construction, XML declarations/malformed input,
+and process group cancellation.
 
 ## Deterministic fixtures
 
@@ -68,6 +89,28 @@ integration, pinned-lock frontend verification, dependency audit, production
 build, and container build. CI definition is present but was not run by a remote
 provider during this local rebuild; local commands remain the evidence for this
 release.
+
+## Generated contracts
+
+New PostgreSQL queries adopt sqlc incrementally; existing hand-written SQL is
+not hidden behind an ORM or rewritten solely for tool adoption. `sqlc.yaml`
+points at the explicit migrations and query file. Generate with:
+
+```bash
+make generate-sqlc
+```
+
+The checked OpenAPI document is the canonical browser schema. The pinned
+`openapi-typescript` generator produces `web/src/lib/api.generated.ts`, while
+React Query hooks and request/session behavior remain handwritten:
+
+```bash
+make generate-openapi
+make generated-check
+```
+
+Do not manually patch generated files. Change SQL/OpenAPI or generator inputs,
+regenerate, and commit the deterministic result together.
 
 ## Adding a scanner
 

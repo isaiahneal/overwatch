@@ -1,0 +1,1 @@
+{"timestamp":"2026-08-25T00:15:00.125000-04:00","event_type":"stats","stats":{"uptime":3600,"capture":{"kernel_packets":50000,"kernel_drops":2,"errors":0},"decoder":{"pkts":49998,"bytes":8192000,"invalid":1},"flow":{"memuse":1048576},"unknown":{"deep":"ignored"}}}

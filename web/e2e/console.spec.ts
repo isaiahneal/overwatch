@@ -33,7 +33,7 @@ test('asset inventory filters, sorts, selects, and cross-navigates', async ({ pa
   const evidenceBackedRow = page.locator('.inventory-row').filter({ hasText: 'isaiah-mbp.local' });
   await expect(evidenceBackedRow).toBeVisible();
   await evidenceBackedRow.press('Enter');
-  const drawer = page.getByRole('complementary', { name: 'Asset detail' });
+  const drawer = page.getByRole('dialog');
   await expect(drawer).toBeVisible();
   await expect(drawer.getByText('Confidence and evidence')).toBeVisible();
   await expect(
@@ -51,9 +51,42 @@ test('asset drawer supports keyboard open and escape close', async ({ page }) =>
   await expect(firstRow).toBeVisible();
   await firstRow.focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('complementary', { name: 'Asset detail' })).toBeVisible();
+  await expect(page.getByRole('dialog')).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('complementary', { name: 'Asset detail' })).toBeHidden();
+  await expect(page.getByRole('dialog')).toBeHidden();
+});
+
+test('coverage language and global search remain keyboard accessible', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: /Coverage:/ }).first()).toBeVisible();
+
+  const searchButton = page.getByRole('button', { name: /Search assets, domains/ });
+  await searchButton.click();
+  const dialog = page.getByRole('dialog', { name: 'Find retained evidence' });
+  await expect(dialog).toBeVisible();
+  await expect(
+    dialog.getByRole('combobox', { name: 'Search all Overwatch evidence' }),
+  ).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(searchButton).toBeFocused();
+});
+
+test('v1.2 investigation, sensor, and privacy surfaces are first-class routes', async ({
+  page,
+}) => {
+  await page.goto('/#investigations');
+  await expect(page.getByRole('heading', { name: 'Investigations' })).toBeVisible();
+
+  await page.goto('/#sensors');
+  await expect(page.getByRole('heading', { name: 'Sensors' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Coverage:/ }).first()).toBeVisible();
+
+  await page.goto('/#privacy');
+  await expect(page.getByRole('heading', { name: 'Privacy' })).toBeVisible();
+  await expect(
+    page.getByText(/Overwatch can classify observed endpoints and domains/),
+  ).toBeVisible();
 });
 
 test('Network Field separates filters and keeps graph/list state coherent', async ({ page }) => {
@@ -117,7 +150,17 @@ test('Network Field classifies multicast and supports node and edge inspection',
 test('critical investigation states meet automated accessibility checks', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const violations: { route: string; rule: string; target: string }[] = [];
-  for (const route of ['/', '/#assets', '/#flows', '/#alerts', '/#scans', '/#settings']) {
+  for (const route of [
+    '/',
+    '/#investigations',
+    '/#assets',
+    '/#flows',
+    '/#alerts',
+    '/#scans',
+    '/#sensors',
+    '/#privacy',
+    '/#settings',
+  ]) {
     await page.goto(route);
     await expect(page.locator('main h1').first()).toBeVisible();
     await waitForOperationalContent(page, route);
@@ -190,7 +233,7 @@ test('visual evidence set covers operational workflows', async ({ page }, testIn
   });
 
   await page.locator('.inventory-row').first().press('Enter');
-  const assetDetail = page.getByRole('complementary', { name: 'Asset detail' });
+  const assetDetail = page.getByRole('dialog');
   await expect(assetDetail).toBeVisible();
   await expect(assetDetail.getByText('Confidence and evidence')).toBeVisible();
   await page.screenshot({

@@ -1,0 +1,41 @@
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - contextcheck
+    - errcheck
+    - gosec
+    - govet
+    - ineffassign
+    - noctx
+    - sqlclosecheck
+    - staticcheck
+    - unused
+  exclusions:
+    generated: strict
+    presets:
+      - common-false-positives
+      - std-error-handling
+    rules:
+      - path: _test\.go
+        linters:
+          - gosec
+          - noctx
+  settings:
+    staticcheck:
+      checks:
+        - all
+        - -ST1000
+        - -ST1005
+        - -QF1001
+        - -QF1003
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

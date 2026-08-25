@@ -1,0 +1,1 @@
+{"timestamp":"2026-08-25T00:13:00.125000-04:00","flow_id":900004,"event_type":"quic","src_ip":"192.168.50.10","src_port":53126,"dest_ip":"203.0.113.40","dest_port":443,"proto":"UDP","app_proto":"quic","community_id":"1:OverwatchQUICFixture","quic":{"version":"1","sni":"media.example.test","ua":"fixture-client","ja4":"q13d0312h3_fixture","ja4s":"q130200_fixture"}}

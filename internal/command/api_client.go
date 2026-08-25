@@ -84,6 +84,8 @@ func runAPICommand(ctx context.Context, environment Environment, cfg config.Conf
 			return ExitOK
 		}
 		return usageError(environment, "usage: overwatch assets <list|show ID|merge SOURCE_ID TARGET_ID --reason TEXT|split SOURCE_ID --reason TEXT>")
+	case "asset":
+		return runAssetIntelligenceAPI(ctx, environment, baseURL, args, jsonOutput)
 	case "flows":
 		if len(args) != 1 || args[0] != "list" {
 			return usageError(environment, "usage: overwatch flows list")
@@ -100,13 +102,97 @@ func runAPICommand(ctx context.Context, environment Environment, cfg config.Conf
 		return ExitOK
 	case "alerts":
 		return runAlertsAPI(ctx, environment, baseURL, args, jsonOutput)
+	case "investigation", "investigations":
+		return runInvestigationsAPI(ctx, environment, baseURL, args, jsonOutput)
 	case "scan", "scans":
 		return runScansAPI(ctx, environment, baseURL, args, jsonOutput)
+	case "suppressions":
+		if len(args) != 1 || args[0] != "list" {
+			return usageError(environment, "usage: overwatch suppressions list")
+		}
+		var page contracts.Page[contracts.Suppression]
+		if err := apiJSON(ctx, http.MethodGet, baseURL+"/api/v1/suppressions?limit=200", nil, &page); err != nil {
+			return printAPIError(environment, err)
+		}
+		writePrettyJSON(environment.Stdout, page)
+		return ExitOK
 	case "export":
 		return runExport(ctx, environment, baseURL, args)
 	default:
 		return ExitUsage
 	}
+}
+
+func runAssetIntelligenceAPI(ctx context.Context, environment Environment, baseURL string, args []string, jsonOutput bool) int {
+	if len(args) >= 4 && args[0] == "role" && args[1] == "set" {
+		flags := flag.NewFlagSet("asset role set", flag.ContinueOnError)
+		flags.SetOutput(environment.Stderr)
+		reason := flags.String("reason", "", "optional audited reason")
+		if err := flags.Parse(args[4:]); err != nil {
+			return ExitUsage
+		}
+		var asset contracts.Asset
+		if err := apiJSON(ctx, http.MethodPatch, baseURL+"/api/v1/assets/"+url.PathEscape(args[2])+"/role", map[string]string{"role": args[3], "reason": *reason}, &asset); err != nil {
+			return printAPIError(environment, err)
+		}
+		if jsonOutput {
+			writePrettyJSON(environment.Stdout, asset)
+		} else {
+			fmt.Fprintf(environment.Stdout, "%s role is now %s.\n", asset.DisplayName, asset.Role)
+		}
+		return ExitOK
+	}
+	if len(args) == 2 && args[0] == "timeline" {
+		var page contracts.Page[contracts.TimelineEntry]
+		if err := apiJSON(ctx, http.MethodGet, baseURL+"/api/v1/assets/"+url.PathEscape(args[1])+"/timeline?limit=100", nil, &page); err != nil {
+			return printAPIError(environment, err)
+		}
+		writePrettyJSON(environment.Stdout, page)
+		return ExitOK
+	}
+	return usageError(environment, "usage: overwatch asset <role set ID ROLE [--reason TEXT]|timeline ID>")
+}
+
+func runInvestigationsAPI(ctx context.Context, environment Environment, baseURL string, args []string, jsonOutput bool) int {
+	if len(args) == 1 && args[0] == "list" {
+		var page contracts.Page[contracts.Investigation]
+		if err := apiJSON(ctx, http.MethodGet, baseURL+"/api/v1/investigations?limit=100", nil, &page); err != nil {
+			return printAPIError(environment, err)
+		}
+		if jsonOutput {
+			writePrettyJSON(environment.Stdout, page)
+		} else {
+			writer := tabwriter.NewWriter(environment.Stdout, 2, 4, 2, ' ', 0)
+			fmt.Fprintln(writer, "RISK\tSTATUS\tTITLE\tASSET\tDESTINATION\tLAST SEEN\tID")
+			for _, item := range page.Items {
+				fmt.Fprintf(writer, "%d\t%s\t%s\t%s\t%s\t%s\t%s\n", item.RiskScore, item.Status, item.Title, valueOrDash(item.PrimaryAssetName), valueOrDash(item.PrimaryDestination), item.LastSeen.Local().Format("Jan 02 15:04"), item.ID)
+			}
+			_ = writer.Flush()
+		}
+		return ExitOK
+	}
+	if len(args) == 2 && args[0] == "show" {
+		var item contracts.Investigation
+		if err := apiJSON(ctx, http.MethodGet, baseURL+"/api/v1/investigations/"+url.PathEscape(args[1]), nil, &item); err != nil {
+			return printAPIError(environment, err)
+		}
+		writePrettyJSON(environment.Stdout, item)
+		return ExitOK
+	}
+	actions := map[string]string{"acknowledge": "acknowledge", "resolve": "resolve", "reopen": "reopen"}
+	if len(args) == 2 && actions[args[0]] != "" {
+		var item contracts.Investigation
+		if err := apiJSON(ctx, http.MethodPost, baseURL+"/api/v1/investigations/"+url.PathEscape(args[1])+"/"+actions[args[0]], map[string]string{"reason": "Changed from Overwatch CLI"}, &item); err != nil {
+			return printAPIError(environment, err)
+		}
+		if jsonOutput {
+			writePrettyJSON(environment.Stdout, item)
+		} else {
+			fmt.Fprintf(environment.Stdout, "%s is now %s.\n", item.Title, item.Status)
+		}
+		return ExitOK
+	}
+	return usageError(environment, "usage: overwatch investigation <list|show ID|acknowledge ID|resolve ID|reopen ID>")
 }
 
 func runAlertsAPI(ctx context.Context, environment Environment, baseURL string, args []string, jsonOutput bool) int {
@@ -148,6 +234,14 @@ func runAlertsAPI(ctx context.Context, environment Environment, baseURL string, 
 }
 
 func runScansAPI(ctx context.Context, environment Environment, baseURL string, args []string, jsonOutput bool) int {
+	if len(args) == 2 && args[0] == "diff" {
+		var diff contracts.ScanDiff
+		if err := apiJSON(ctx, http.MethodGet, baseURL+"/api/v1/scans/"+url.PathEscape(args[1])+"/diff", nil, &diff); err != nil {
+			return printAPIError(environment, err)
+		}
+		writePrettyJSON(environment.Stdout, diff)
+		return ExitOK
+	}
 	if len(args) == 1 && args[0] == "list" {
 		var page contracts.Page[contracts.ScanRun]
 		if err := apiJSON(ctx, http.MethodGet, baseURL+"/api/v1/scans?limit=100", nil, &page); err != nil {
@@ -192,7 +286,7 @@ func runScansAPI(ctx context.Context, environment Environment, baseURL string, a
 		}
 		return ExitOK
 	}
-	return usageError(environment, "usage: overwatch scan <run CIDR [--profile routine]|list|cancel ID>")
+	return usageError(environment, "usage: overwatch scan <run CIDR [--profile routine]|list|cancel ID|diff ID>")
 }
 
 func runExport(ctx context.Context, environment Environment, baseURL string, args []string) int {
@@ -248,6 +342,16 @@ type apiError struct {
 	Body   string
 }
 
+const (
+	defaultAPIResponseBytes  int64 = 8 << 20
+	maxAPIErrorResponseBytes int64 = 64 << 10
+	// A maximum valid scan diff can contain 32,768 items derived from two
+	// 16 MiB normalized snapshots. Before/after state, summaries, and JSON
+	// escaping can expand that representation substantially, so the CLI streams
+	// decoding behind an explicit worst-case envelope instead of truncating it.
+	maxScanDiffResponseBytes int64 = 512 << 20
+)
+
 func (err apiError) Error() string {
 	return fmt.Sprintf("API returned HTTP %d: %s", err.Status, err.Body)
 }
@@ -268,22 +372,54 @@ func apiJSON(ctx context.Context, method, endpoint string, requestBody, response
 	if requestBody != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
+	if err := applySessionCredential(request); err != nil {
+		return err
+	}
+	if csrf := os.Getenv("OVERWATCH_CSRF_TOKEN"); csrf != "" && method != http.MethodGet && method != http.MethodHead {
+		request.Header.Set("X-CSRF-Token", csrf)
+	}
 	client := httpClientFromContext(ctx)
 	response, err := client.Do(request)
 	if err != nil {
 		return err
 	}
 	defer response.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(response.Body, 8<<20))
-	if err != nil {
-		return err
-	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		limitedError := &io.LimitedReader{R: response.Body, N: maxAPIErrorResponseBytes + 1}
+		data, readErr := io.ReadAll(limitedError)
+		if readErr != nil {
+			return readErr
+		}
+		if int64(len(data)) > maxAPIErrorResponseBytes {
+			return apiError{Status: response.StatusCode, Body: "response error body exceeds bounded limit"}
+		}
 		return apiError{Status: response.StatusCode, Body: trimErrorBody(string(data))}
 	}
-	if responseBody != nil && len(data) > 0 {
-		if err := json.Unmarshal(data, responseBody); err != nil {
+	limit := defaultAPIResponseBytes
+	if _, scanDiff := responseBody.(*contracts.ScanDiff); scanDiff {
+		limit = maxScanDiffResponseBytes
+	}
+	limited := &io.LimitedReader{R: response.Body, N: limit + 1}
+	if responseBody != nil {
+		decoder := json.NewDecoder(limited)
+		if err := decoder.Decode(responseBody); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
 			return fmt.Errorf("decode API response: %w", err)
+		}
+		if limited.N <= 0 {
+			return fmt.Errorf("decode API response: response exceeds bounded %d-byte limit", limit)
+		}
+		var trailing any
+		if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+			if err == nil {
+				return errors.New("decode API response: multiple JSON values")
+			}
+			return fmt.Errorf("decode API response trailer: %w", err)
+		}
+		if limited.N <= 0 {
+			return fmt.Errorf("decode API response: response exceeds bounded %d-byte limit", limit)
 		}
 	}
 	return nil
@@ -325,6 +461,9 @@ func tailEvents(parent context.Context, environment Environment, baseURL string)
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/api/v1/events/stream", nil)
+	if err := applySessionCredential(request); err != nil {
+		return printAPIError(environment, err)
+	}
 	client := *httpClientFromContext(ctx)
 	client.Timeout = 0
 	response, err := client.Do(request)
@@ -349,6 +488,21 @@ func tailEvents(parent context.Context, environment Environment, baseURL string)
 		return ExitUnavailable
 	}
 	return ExitOK
+}
+
+func applySessionCredential(request *http.Request) error {
+	token := os.Getenv("OVERWATCH_SESSION_TOKEN")
+	if token == "" {
+		return nil
+	}
+	userAgent := strings.TrimSpace(os.Getenv("OVERWATCH_SESSION_USER_AGENT"))
+	if userAgent == "" {
+		return errors.New("OVERWATCH_SESSION_USER_AGENT is required with OVERWATCH_SESSION_TOKEN because operator sessions are client-bound")
+	}
+	// #nosec G124 -- this cookie object is an outbound request credential, not a Set-Cookie response.
+	request.AddCookie(&http.Cookie{Name: "overwatch_session", Value: token})
+	request.Header.Set("User-Agent", userAgent)
+	return nil
 }
 
 func valueOrDash(value string) string {

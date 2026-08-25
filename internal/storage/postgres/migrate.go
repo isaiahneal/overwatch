@@ -107,7 +107,7 @@ func applyMigration(ctx context.Context, pool *pgxpool.Pool, name string) error 
 	if err != nil {
 		return fmt.Errorf("begin migration %s: %w", name, err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(1196641614)`); err != nil {
 		return fmt.Errorf("lock migrations: %w", err)
 	}

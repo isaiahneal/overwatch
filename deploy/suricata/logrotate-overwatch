@@ -1,0 +1,12 @@
+/var/log/suricata/eve-overwatch.json {
+    daily
+    maxsize 64M
+    rotate 7
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+    su suricata suricata
+    create 0640 suricata suricata
+}

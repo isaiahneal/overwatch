@@ -19,13 +19,18 @@ enforced product boundary rather than a settings slogan.
   truncation/anonymization is deferred.
 - Optional public-IP geography is resolved against a local MMDB. Addresses are
   not transmitted to DB-IP, MaxMind, or another hosted lookup API.
+- ASN, OUI manufacturer, cloud range, and registrable-domain matching is local
+  at evaluation time. Dataset updates are explicit bounded operator actions,
+  not one-request-per-flow hosted lookups.
 - Raw advertising identifiers are rejected. Adapter-assisted movement
   correlation stores only an explicit one-way SHA-256 fingerprint, kind,
   attributed asset/address, optional remote domain, and bounded timestamps/count.
 
 The Settings page shows the effective redacted configuration. `overwatch --json
 config validate` shows the effective configuration without database credentials,
-sensor token hashes, or configured host watch paths.
+sensor token hashes, or configured host watch paths. Browser session tokens are
+opaque, hashed server-side, held only in a secure HttpOnly cookie, and never
+placed in local storage.
 
 ## What is stored
 
@@ -33,22 +38,40 @@ Normalized observations can include sensor/interface, timestamp, MAC and IP
 addresses, ports, transport, VLAN, counters, flags, direction, hostname, bounded
 DNS/discovery metadata, source attribution, evidence, and confidence. Derived
 tables store asset identity links, flows, services, scan history, detections,
-alert transitions, and audits.
+alert transitions, investigations, scoped suppressions, scan diffs, and audits.
+Sensor state records explicit placement/capability and bounded operational
+counters; it does not imply visibility beyond the configured observation point.
 
 Host observations can include usernames/UIDs, PIDs, executable and watched-file
 paths, file SHA-256 values, indicator names, bounded inspection counts, and
-coverage notes. Passive domain attribution stores the observed domain/IP pair,
-sensor, confidence, and first/last observation. Enabling domain redaction keeps
-hashed DNS questions but deliberately prevents cleartext endpoint attribution.
+coverage notes. Flow-domain attribution stores the observed and normalized
+hostname, registrable-domain parts, client/sensor identity, resolved IP, DNS TTL
+and expiration when known, flow/evidence time, source, basis, confidence,
+selection, and shared-destination state. Exact TLS/QUIC naming and client-scoped
+DNS history remain distinct evidence. Enabling domain redaction keeps hashed
+DNS questions but deliberately prevents cleartext endpoint attribution.
+
+Suricata storage is metadata only: bounded signature fields, endpoints,
+protocol, Community ID, references/metadata, time, and sensor. `fileinfo` may
+retain bounded file metadata and a digest, never a reconstructed file or its
+contents. JA4 stores the fingerprint and bounded endpoint/domain/ASN/time/source
+context. Community ID and JA4 are linkable metadata and must be protected even
+though neither contains a packet payload.
+
+Local flow enrichment can store ASN, organization, matching prefix, cloud
+provider/service/region, dataset/version, confidence, and match basis. OUI
+manufacturer evidence does not replace an operator asset name or prove device
+identity. The managed Public Suffix List file is validated and tracked, while
+v1.2 runtime normalization uses the list embedded in the pinned Go module.
 
 City/region/country labels and coordinates are derived data and are explicitly
 marked approximate. VPNs, carrier networks, proxies, CDNs, and anycast can make
 the registered network location differ substantially from the traffic path or
 device location.
 
-Raw malformed JSON may be retained in quarantine up to the 1 MiB ingestion
-limit. Quarantine follows the observation retention window. Malformed non-JSON
-input stores only its reason because `raw_event` is JSON-typed.
+Raw malformed JSON is never retained in quarantine. Only a bounded diagnostic
+envelope is stored, capped at 10,000 records per sensor and 100,000 overall.
+Quarantine also follows the observation retention window.
 
 ## Retention and deletion
 
@@ -64,11 +87,12 @@ Apply it:
 overwatch retention run
 ```
 
-The job transactionally removes expired observations, flows, audit events, and
-quarantine records, then records its own outcome and counts. Observation-linked
+The job transactionally removes expired observations, passive domain-resolution
+rows, flows and their search registry entries, audit events, and quarantine
+records, then records its own outcome and counts. Observation-linked
 service/protocol/DNS evidence follows foreign-key cascade rules. Assets and
-operator identity actions persist because deleting time-series evidence must not
-silently erase durable labels or the accountability trail.
+operator identity actions persist because deleting time-series evidence must
+not silently erase durable labels or the accountability trail.
 
 CSV export is available for assets and flows. Exported files are outside
 Overwatch retention and must be protected/deleted by the operator.
@@ -82,6 +106,16 @@ per-asset erasure without a backup.
 Advertising-identifier sightings follow the observation retention window and
 are included in dry-run and applied retention counts. A stable one-way hash is
 still linkable metadata and must be protected accordingly; it is not anonymous.
+
+Suppression changes are audited and retain their scope, match value, reason,
+actor, timestamps, expiration, and match count. A suppression changes future
+prioritization; it does not erase the original detection, flow, Suricata
+evidence, or investigation evidence.
+
+The Privacy surface aggregates only the current bounded flow query window by
+provider/category, asset, and day. Advertising, analytics, attribution, and
+messaging infrastructure labels are not message contents and are not promoted
+to security incidents unless separate security evidence correlates with them.
 
 ## AI
 

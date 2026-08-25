@@ -3,13 +3,18 @@ package command
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/isaiahneal/overwatch/internal/adapters"
 	"github.com/isaiahneal/overwatch/internal/capture"
@@ -29,6 +34,8 @@ func runSensorCommand(parent context.Context, environment Environment, cfg confi
 	switch args[0] {
 	case "status":
 		capability := capture.Capabilities()
+		interfaceDiagnostic := capture.DiagnoseInterface(cfg.Capture.Interface)
+		coverage := configuredSensorCoverage(cfg, capability)
 		sensorSpool, err := spool.Open(cfg.Sensor.SpoolDirectory, cfg.Sensor.SpoolMaxBytes)
 		if err != nil {
 			fmt.Fprintln(environment.Stderr, err)
@@ -39,11 +46,29 @@ func runSensorCommand(parent context.Context, environment Environment, cfg confi
 			fmt.Fprintln(environment.Stderr, err)
 			return ExitUnavailable
 		}
-		result := map[string]any{"sensor_id": cfg.Sensor.ID, "capability": capability, "spool": stats, "host_intelligence": map[string]any{"enabled": cfg.HostIntelligence.Enabled, "interval": cfg.HostIntelligence.Interval.Value().String(), "max_processes": cfg.HostIntelligence.MaxProcesses, "max_files": cfg.HostIntelligence.MaxFiles}}
+		result := map[string]any{
+			"sensor_id":            cfg.Sensor.ID,
+			"capability":           capability,
+			"interface_diagnostic": interfaceDiagnostic,
+			"coverage_mode":        coverage.CoverageMode,
+			"expected_visibility":  coverage.ExpectedVisibility,
+			"blind_spots":          coverage.BlindSpots,
+			"capabilities":         coverage.Capabilities,
+			"spool":                stats,
+			"host_intelligence":    map[string]any{"enabled": cfg.HostIntelligence.Enabled, "interval": cfg.HostIntelligence.Interval.Value().String(), "max_processes": cfg.HostIntelligence.MaxProcesses, "max_files": cfg.HostIntelligence.MaxFiles},
+		}
 		if jsonOutput {
 			writePrettyJSON(environment.Stdout, result)
 		} else {
-			fmt.Fprintf(environment.Stdout, "Sensor: %s\nBackend: %s\nLive capture: %v\nInterfaces: %v\nHost intelligence: %v (%s interval)\nSpool: %d events, %d/%d bytes\nDiagnostic: %s\n", cfg.Sensor.ID, capability.Backend, capability.Available, capability.Interfaces, cfg.HostIntelligence.Enabled, cfg.HostIntelligence.Interval.Value(), stats.Events, stats.Bytes, stats.MaxBytes, capability.Diagnostic)
+			fmt.Fprintf(environment.Stdout, "Sensor: %s\nCoverage: %s\nCapabilities: %v\n\nExpected visibility:\n", cfg.Sensor.ID, coverageModeLabel(coverage.CoverageMode), coverage.Capabilities)
+			for _, item := range coverage.ExpectedVisibility {
+				fmt.Fprintf(environment.Stdout, "- %s\n", item)
+			}
+			fmt.Fprintln(environment.Stdout, "\nNot reliably visible:")
+			for _, item := range coverage.BlindSpots {
+				fmt.Fprintf(environment.Stdout, "- %s\n", item)
+			}
+			fmt.Fprintf(environment.Stdout, "\nBackend: %s\nLive capture: %v (%s)\nInterfaces: %v\nConfigured interface: %s (%s)\nHost intelligence: %v (%s interval)\nSpool: %d events, %d/%d bytes, %d quarantined, %d rejected\nDiagnostic: %s\n", capability.Backend, capability.Available, capability.PermissionState, capability.Interfaces, interfaceDiagnostic.Interface, interfaceDiagnostic.PermissionState, cfg.HostIntelligence.Enabled, cfg.HostIntelligence.Interval.Value(), stats.Events, stats.Bytes, stats.MaxBytes, stats.Quarantined, stats.Overflows, capability.Diagnostic)
 		}
 		return ExitOK
 	case "inspect-host":
@@ -69,7 +94,7 @@ func runSensorCommand(parent context.Context, environment Environment, cfg confi
 	}
 }
 
-func runSensor(parent context.Context, environment Environment, cfg config.Config, args []string, jsonOutput bool) int {
+func runSensor(parent context.Context, environment Environment, cfg config.Config, args []string, jsonOutput bool) (exitCode int) {
 	flags := flag.NewFlagSet("sensor run", flag.ContinueOnError)
 	flags.SetOutput(environment.Stderr)
 	pcapPath := flags.String("pcap", "", "replay a PCAP file instead of live capture")
@@ -80,6 +105,34 @@ func runSensor(parent context.Context, environment Environment, cfg config.Confi
 	noHostMonitor := flags.Bool("no-host-monitor", false, "disable host intelligence for this sensor run")
 	if err := flags.Parse(args); err != nil {
 		return ExitUsage
+	}
+	inputKind := ""
+	selectedInputs := 0
+	for _, input := range []struct {
+		kind  string
+		value string
+	}{{"pcap", *pcapPath}, {"zeek", *zeekPath}, {"suricata", *suricataPath}, {"live", *interfaceName}} {
+		if input.value != "" {
+			inputKind = input.kind
+			selectedInputs++
+		}
+	}
+	if *hostOnly {
+		if selectedInputs != 0 {
+			return usageError(environment, "sensor run --host-only cannot be combined with network inputs")
+		}
+		if *noHostMonitor || !cfg.HostIntelligence.Enabled {
+			return usageError(environment, "host intelligence is disabled")
+		}
+		inputKind = "host-only"
+	} else if selectedInputs != 1 {
+		return usageError(environment, "sensor run requires exactly one of --pcap, --zeek, --suricata, or --interface")
+	}
+	if inputKind == "zeek" && !cfg.Adapters.Zeek.Enabled {
+		return usageError(environment, "Zeek adapter is disabled by configuration")
+	}
+	if inputKind == "suricata" && !cfg.Adapters.Suricata.Enabled {
+		return usageError(environment, "Suricata adapter is disabled by configuration")
 	}
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -94,77 +147,129 @@ func runSensor(parent context.Context, environment Environment, cfg config.Confi
 		return ExitUnavailable
 	}
 	client := clientpackage.Client{BaseURL: cfg.Sensor.ControlPlaneURL, Token: os.Getenv("OVERWATCH_SENSOR_TOKEN"), HTTP: httpClient}
-	replayed, replayErr := sensorSpool.Replay(ctx, func(ctx context.Context, event contracts.Event) error {
-		return client.SendWithRetry(ctx, event, 2)
+	runtimeMetrics := newSensorRuntimeMetrics(time.Now().UTC(), cfg.Sensor.QueueCapacity)
+	replayLimit := boundedSensorReplayLimit(cfg.Sensor.QueueCapacity)
+	replayed, replayErr := sensorSpool.ReplayLimit(ctx, replayLimit, func(ctx context.Context, event contracts.Event) error {
+		if err := client.SendWithRetry(ctx, event, 2); err != nil {
+			return err
+		}
+		runtimeMetrics.MarkDelivered(event, time.Now().UTC())
+		return nil
 	})
 	if replayErr != nil {
 		fmt.Fprintf(environment.Stderr, "control plane still unavailable after bounded replay retry; %d older events replayed and remaining events stay durable: %v\n", replayed, replayErr)
 	}
-	emit := func(event contracts.Event) error {
+	durableDelivery := durableSensorDelivery{
+		ctx:         ctx,
+		spool:       sensorSpool,
+		replayLimit: replayLimit,
+		metrics:     runtimeMetrics,
+		send: func(ctx context.Context, event contracts.Event) error {
+			return client.SendWithRetry(ctx, event, 2)
+		},
+		report: func(err error) { fmt.Fprintln(environment.Stderr, err) },
+	}
+	deliveryQueue := newSensorDeliveryQueue(cfg.Sensor.QueueCapacity, runtimeMetrics, durableDelivery.Deliver)
+	defer func() {
+		if err := deliveryQueue.Close(); err != nil {
+			fmt.Fprintln(environment.Stderr, err)
+			exitCode = ExitUnavailable
+		}
+	}()
+	deliver := func(event contracts.Event) error {
 		if err := events.Validate(event, time.Now().UTC()); err != nil {
 			return fmt.Errorf("sensor produced invalid event: %w", err)
 		}
-		if err := client.SendWithRetry(ctx, event, 2); err != nil {
-			if spoolErr := sensorSpool.Enqueue(event); spoolErr != nil {
-				if errors.Is(spoolErr, spool.ErrFull) {
-					return fmt.Errorf("%w; backpressure stopped capture rather than dropping old evidence", spoolErr)
+		return deliveryQueue.Enqueue(event)
+	}
+	emit := func(event contracts.Event) error {
+		runtimeMetrics.Observe(event)
+		return deliver(event)
+	}
+
+	var aggregator *flows.Aggregator
+	if inputKind == "pcap" || inputKind == "live" {
+		aggregator, err = flows.New(cfg.Sensor.QueueCapacity, 30*time.Second, 5*time.Minute)
+		if err != nil {
+			fmt.Fprintln(environment.Stderr, err)
+			return ExitUsage
+		}
+	}
+	captureCapability := capture.Capabilities()
+	hostMonitorEnabled := cfg.HostIntelligence.Enabled && !*noHostMonitor && (inputKind == "live" || inputKind == "host-only")
+	coverageMode := effectiveCoverageMode(cfg.Sensor.CoverageMode, inputKind)
+	runtimeCapabilities := runtimeSensorCapabilities(cfg, captureCapability, inputKind, hostMonitorEnabled)
+	healthEmitter := func(observedAt time.Time, state string) error {
+		// Wall-clock expiry is valid only for live capture. Replay aggregation is
+		// driven by capture timestamps in Add and finalized by FlushAll, keeping
+		// historical PCAP output deterministic regardless of replay speed.
+		if aggregator != nil && inputKind == "live" {
+			for _, aggregateEvent := range aggregator.FlushExpired(observedAt) {
+				if err := deliver(aggregateEvent); err != nil {
+					return err
 				}
-				return spoolErr
 			}
 		}
-		return nil
+		if state != "running" {
+			if err := deliveryQueue.Wait(); err != nil {
+				return err
+			}
+		}
+		spoolStats, err := sensorSpool.Stats()
+		if err != nil {
+			return err
+		}
+		flowStats := flows.Stats{}
+		if aggregator != nil {
+			flowStats = aggregator.Stats()
+		}
+		health := runtimeMetrics.Health(observedAt, state, coverageMode, runtimeCapabilities, flowStats, spoolStats)
+		return deliver(sensorHealthEvent(cfg.Sensor.ID, observedAt, health))
 	}
+	reporter := startSensorHealthReporter(ctx, sensorHealthInterval, healthEmitter, func(err error) { fmt.Fprintln(environment.Stderr, err) })
+	finalState := "unavailable"
+	defer func() {
+		if err := reporter.Close(finalState); err != nil {
+			fmt.Fprintln(environment.Stderr, "emit final sensor health:", err)
+		}
+	}()
 	if *hostOnly {
-		if *pcapPath != "" || *zeekPath != "" || *suricataPath != "" || *interfaceName != "" {
-			return usageError(environment, "sensor run --host-only cannot be combined with network inputs")
-		}
-		if *noHostMonitor || !cfg.HostIntelligence.Enabled {
-			return usageError(environment, "host intelligence is disabled")
-		}
 		if err := watchHost(ctx, cfg, emit, func(err error) { fmt.Fprintln(environment.Stderr, err) }); err != nil && !errors.Is(err, context.Canceled) {
 			fmt.Fprintln(environment.Stderr, err)
 			return ExitUnavailable
 		}
+		finalState = "stopped"
 		fmt.Fprintln(environment.Stdout, "Host intelligence stopped cleanly; pending events remain in the durable spool.")
 		return ExitOK
 	}
-	aggregator, err := flows.New(cfg.Sensor.QueueCapacity, 30*time.Second, 5*time.Minute)
-	if err != nil {
-		fmt.Fprintln(environment.Stderr, err)
-		return ExitUsage
-	}
 	aggregate := func(event contracts.Event) error {
+		runtimeMetrics.Observe(event)
 		if event.Transport != "tcp" && event.Transport != "udp" {
-			return emit(event)
+			return deliver(event)
 		}
 		flushed, addErr := aggregator.Add(event)
 		for _, aggregateEvent := range flushed {
-			if err := emit(aggregateEvent); err != nil {
+			if err := deliver(aggregateEvent); err != nil {
 				return err
 			}
 		}
 		return addErr
 	}
 	flush := func() error {
+		if aggregator == nil {
+			return nil
+		}
 		for _, aggregateEvent := range aggregator.FlushAll() {
-			if err := emit(aggregateEvent); err != nil {
+			if err := deliver(aggregateEvent); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
 	decodeOptions := capture.DecodeOptions{SensorID: cfg.Sensor.ID, Interface: *interfaceName, IncludeDNS: true, RedactDomains: cfg.Privacy.RedactDomains}
-	selectedInputs := 0
-	for _, value := range []string{*pcapPath, *zeekPath, *suricataPath, *interfaceName} {
-		if value != "" {
-			selectedInputs++
-		}
-	}
-	if selectedInputs != 1 {
-		return usageError(environment, "sensor run requires exactly one of --pcap, --zeek, --suricata, or --interface")
-	}
 	if *pcapPath != "" {
 		stats, err := capture.ReplayPCAP(*pcapPath, decodeOptions, aggregate)
+		runtimeMetrics.ApplyPCAPStats(stats)
 		if err != nil {
 			fmt.Fprintln(environment.Stderr, err)
 			return ExitUnavailable
@@ -178,47 +283,65 @@ func runSensor(parent context.Context, environment Environment, cfg config.Confi
 		} else {
 			fmt.Fprintf(environment.Stdout, "PCAP replay complete: %d packets, %d normalized events, %d parse errors, %d bytes.\n", stats.Packets, stats.Events, stats.ParseErrors, stats.Bytes)
 		}
+		finalState = "stopped"
 		return ExitOK
 	}
 	if *zeekPath != "" {
-		if !cfg.Adapters.Zeek.Enabled {
-			return usageError(environment, "Zeek adapter is disabled by configuration")
-		}
-		count, err := replayAdapter(*zeekPath, func(raw []byte) (contracts.Event, error) {
+		stats, err := replayAdapter(*zeekPath, "zeek", func(raw []byte) (contracts.Event, error) {
 			return adapters.ParseZeekConnection(raw, adapters.Options{SensorID: cfg.Sensor.ID})
-		}, emit)
+		}, emit, sensorSpool.QuarantineAdapter)
+		if stats.Malformed > 0 {
+			runtimeMetrics.AddDecodeFailures(uint64(stats.Malformed))
+		}
+		writeAdapterDiagnostics(environment, stats)
 		if err != nil {
 			fmt.Fprintln(environment.Stderr, err)
 			return ExitUnavailable
 		}
-		fmt.Fprintf(environment.Stdout, "Zeek replay complete: %d normalized flow events.\n", count)
+		if jsonOutput {
+			writePrettyJSON(environment.Stdout, stats)
+		} else {
+			fmt.Fprintf(environment.Stdout, "Zeek replay complete: %d normalized flow events; %d malformed, %d quarantined.\n", stats.Normalized, stats.Malformed, stats.Quarantined)
+		}
+		finalState = "stopped"
 		return ExitOK
 	}
 	if *suricataPath != "" {
-		if !cfg.Adapters.Suricata.Enabled {
-			return usageError(environment, "Suricata adapter is disabled by configuration")
+		stats, err := replayAdapter(*suricataPath, "suricata", func(raw []byte) (contracts.Event, error) {
+			return adapters.ParseSuricataEVE(raw, adapters.Options{SensorID: cfg.Sensor.ID})
+		}, emit, sensorSpool.QuarantineAdapter)
+		if stats.Malformed > 0 {
+			runtimeMetrics.AddDecodeFailures(uint64(stats.Malformed))
 		}
-		count, err := replayAdapter(*suricataPath, func(raw []byte) (contracts.Event, error) {
-			return adapters.ParseSuricataFlow(raw, adapters.Options{SensorID: cfg.Sensor.ID})
-		}, emit)
+		writeAdapterDiagnostics(environment, stats)
 		if err != nil {
 			fmt.Fprintln(environment.Stderr, err)
 			return ExitUnavailable
 		}
-		fmt.Fprintf(environment.Stdout, "Suricata replay complete: %d normalized flow events.\n", count)
+		if jsonOutput {
+			writePrettyJSON(environment.Stdout, stats)
+		} else {
+			fmt.Fprintf(environment.Stdout, "Suricata replay complete: %d normalized EVE events; %d malformed, %d quarantined.\n", stats.Normalized, stats.Malformed, stats.Quarantined)
+		}
+		finalState = "stopped"
 		return ExitOK
 	}
 	backend := capture.NewLiveBackend()
 	hostContext, stopHost := context.WithCancel(ctx)
-	if cfg.HostIntelligence.Enabled && !*noHostMonitor {
+	hostDone := make(chan struct{})
+	if hostMonitorEnabled {
 		go func() {
+			defer close(hostDone)
 			if hostErr := watchHost(hostContext, cfg, emit, func(err error) { fmt.Fprintln(environment.Stderr, err) }); hostErr != nil && !errors.Is(hostErr, context.Canceled) {
 				fmt.Fprintln(environment.Stderr, "host intelligence:", hostErr)
 			}
 		}()
+	} else {
+		close(hostDone)
 	}
-	err = backend.Capture(ctx, capture.LiveOptions{DecodeOptions: decodeOptions, SnapshotLength: 65535, ReadTimeout: time.Second}, aggregate)
+	err = backend.Capture(ctx, capture.LiveOptions{DecodeOptions: decodeOptions, SnapshotLength: 65535, Promiscuous: cfg.Capture.Promiscuous, ReadTimeout: time.Second, ReportStats: runtimeMetrics.ApplyLiveStats}, aggregate)
 	stopHost()
+	<-hostDone
 	if err != nil && !errors.Is(err, context.Canceled) {
 		fmt.Fprintln(environment.Stderr, err)
 		return ExitUnavailable
@@ -227,6 +350,7 @@ func runSensor(parent context.Context, environment Environment, cfg config.Confi
 		fmt.Fprintln(environment.Stderr, err)
 		return ExitUnavailable
 	}
+	finalState = "stopped"
 	fmt.Fprintln(environment.Stdout, "Sensor stopped cleanly; pending events remain in the durable spool.")
 	return ExitOK
 }
@@ -264,30 +388,141 @@ func watchHost(ctx context.Context, cfg config.Config, emit func(contracts.Event
 	}
 }
 
-func replayAdapter(path string, parse func([]byte) (contracts.Event, error), emit func(contracts.Event) error) (int, error) {
+const (
+	maxAdapterReplayRecordBytes = 1 << 20
+	maxAdapterDiagnostics       = 16
+)
+
+type adapterReplayStats struct {
+	Normalized         int      `json:"normalized"`
+	Malformed          int      `json:"malformed"`
+	Oversized          int      `json:"oversized"`
+	Quarantined        int      `json:"quarantined"`
+	QuarantineFailures int      `json:"quarantine_failures"`
+	Diagnostics        []string `json:"-"`
+}
+
+type adapterRecord struct {
+	Data      []byte
+	Bytes     int
+	Digest    string
+	Oversized bool
+}
+
+func replayAdapter(path, adapter string, parse func([]byte) (contracts.Event, error), emit func(contracts.Event) error, quarantine func(spool.AdapterFailure) error) (adapterReplayStats, error) {
+	stats := adapterReplayStats{Diagnostics: []string{}}
 	file, err := os.Open(path)
 	if err != nil {
-		return 0, fmt.Errorf("open adapter input: %w", err)
+		return stats, fmt.Errorf("open adapter input: %w", err)
 	}
 	defer file.Close()
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 64<<10), 1<<20)
-	count := 0
-	for scanner.Scan() {
-		if len(scanner.Bytes()) == 0 {
+	reader := bufio.NewReaderSize(file, 64<<10)
+	lineNumber := 0
+	for {
+		record, err := readAdapterRecord(reader, maxAdapterReplayRecordBytes)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return stats, fmt.Errorf("read adapter input: %w", err)
+		}
+		lineNumber++
+		if record.Bytes == 0 {
 			continue
 		}
-		event, err := parse(append([]byte(nil), scanner.Bytes()...))
-		if err != nil {
-			return count, fmt.Errorf("adapter line %d: %w", count+1, err)
+		var parseErr error
+		var event contracts.Event
+		if record.Oversized {
+			stats.Oversized++
+			parseErr = fmt.Errorf("record exceeds %d-byte limit", maxAdapterReplayRecordBytes)
+		} else {
+			event, parseErr = parse(record.Data)
+		}
+		if parseErr != nil {
+			stats.Malformed++
+			diagnostic := boundedAdapterDiagnostic(fmt.Sprintf("%s adapter line %d: %v", adapter, lineNumber, parseErr))
+			stats.addDiagnostic(diagnostic)
+			if quarantine == nil {
+				stats.QuarantineFailures++
+				continue
+			}
+			failure := spool.AdapterFailure{Adapter: adapter, Input: path, Line: lineNumber, RecordBytes: record.Bytes, Digest: record.Digest, Raw: record.Data, Reason: diagnostic, OccurredAt: time.Now().UTC()}
+			if quarantineErr := quarantine(failure); quarantineErr != nil {
+				stats.QuarantineFailures++
+				stats.addDiagnostic(boundedAdapterDiagnostic(fmt.Sprintf("quarantine %s adapter line %d: %v", adapter, lineNumber, quarantineErr)))
+			} else {
+				stats.Quarantined++
+			}
+			continue
 		}
 		if err := emit(event); err != nil {
-			return count, err
+			return stats, err
 		}
-		count++
+		stats.Normalized++
 	}
-	if err := scanner.Err(); err != nil {
-		return count, fmt.Errorf("read adapter input: %w", err)
+	return stats, nil
+}
+
+func readAdapterRecord(reader *bufio.Reader, maximum int) (adapterRecord, error) {
+	if maximum < 1 {
+		return adapterRecord{}, errors.New("adapter record maximum must be positive")
 	}
-	return count, nil
+	hasher := sha256.New()
+	record := adapterRecord{Data: make([]byte, 0, min(maximum, 64<<10))}
+	for {
+		fragment, prefix, err := reader.ReadLine()
+		if len(fragment) > 0 {
+			_, _ = hasher.Write(fragment)
+			if record.Bytes <= int(^uint(0)>>1)-len(fragment) {
+				record.Bytes += len(fragment)
+			} else {
+				record.Bytes = int(^uint(0) >> 1)
+			}
+			remaining := maximum - len(record.Data)
+			if remaining > 0 {
+				record.Data = append(record.Data, fragment[:min(remaining, len(fragment))]...)
+			}
+			if record.Bytes > maximum {
+				record.Oversized = true
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) && record.Bytes > 0 {
+				break
+			}
+			return adapterRecord{}, err
+		}
+		if !prefix {
+			break
+		}
+	}
+	record.Digest = hex.EncodeToString(hasher.Sum(nil))
+	return record, nil
+}
+
+func (stats *adapterReplayStats) addDiagnostic(value string) {
+	if len(stats.Diagnostics) < maxAdapterDiagnostics {
+		stats.Diagnostics = append(stats.Diagnostics, value)
+	}
+}
+
+func boundedAdapterDiagnostic(value string) string {
+	value = strings.TrimSpace(strings.ToValidUTF8(value, ""))
+	if len(value) <= 1024 {
+		return value
+	}
+	value = value[:1024]
+	for !utf8.ValidString(value) {
+		value = value[:len(value)-1]
+	}
+	return value
+}
+
+func writeAdapterDiagnostics(environment Environment, stats adapterReplayStats) {
+	for _, diagnostic := range stats.Diagnostics {
+		fmt.Fprintln(environment.Stderr, diagnostic)
+	}
+	if omitted := stats.Malformed + stats.QuarantineFailures - len(stats.Diagnostics); omitted > 0 {
+		fmt.Fprintf(environment.Stderr, "%d additional adapter diagnostics omitted from console output; bounded quarantine metadata remains available.\n", omitted)
+	}
 }

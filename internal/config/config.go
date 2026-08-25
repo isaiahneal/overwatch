@@ -7,7 +7,9 @@ import (
 	"net"
 	"net/url"
 	"os"
+	pathpkg "path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -15,6 +17,17 @@ import (
 )
 
 type Duration time.Duration
+
+const (
+	MaxScanProfileNameBytes = 128
+	MaxSensorIDBytes        = 128
+)
+
+var sensorIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+
+func ValidSensorID(value string) bool {
+	return len(value) <= MaxSensorIDBytes && sensorIDPattern.MatchString(value)
+}
 
 func (d *Duration) UnmarshalText(text []byte) error {
 	parsed, err := time.ParseDuration(string(text))
@@ -66,6 +79,7 @@ type Database struct {
 type Sensor struct {
 	ID              string `yaml:"id" json:"id"`
 	Name            string `yaml:"name" json:"name"`
+	CoverageMode    string `yaml:"coverage_mode" json:"coverage_mode"`
 	ControlPlaneURL string `yaml:"control_plane_url" json:"control_plane_url"`
 	SpoolDirectory  string `yaml:"spool_directory" json:"spool_directory"`
 	SpoolMaxBytes   int64  `yaml:"spool_max_bytes" json:"spool_max_bytes"`
@@ -74,6 +88,7 @@ type Sensor struct {
 
 type Capture struct {
 	Interface        string `yaml:"interface" json:"interface"`
+	Promiscuous      bool   `yaml:"promiscuous" json:"promiscuous"`
 	PayloadRetention bool   `yaml:"payload_retention" json:"payload_retention"`
 	HTTPMetadata     bool   `yaml:"http_metadata" json:"http_metadata"`
 }
@@ -105,7 +120,18 @@ type Adapters struct {
 }
 
 type Enrichment struct {
-	GeoIP GeoIP `yaml:"geoip" json:"geoip"`
+	GeoIP           GeoIP       `yaml:"geoip" json:"geoip"`
+	ASN             DatasetFile `yaml:"asn" json:"asn"`
+	OUI             DatasetFile `yaml:"oui" json:"oui"`
+	PublicSuffix    DatasetFile `yaml:"public_suffix" json:"public_suffix"`
+	CloudRanges     DatasetFile `yaml:"cloud_ranges" json:"cloud_ranges"`
+	MaxDatasetBytes int64       `yaml:"max_dataset_bytes" json:"max_dataset_bytes"`
+	DatasetMaxAge   Duration    `yaml:"dataset_max_age" json:"dataset_max_age"`
+}
+
+type DatasetFile struct {
+	Path   string `yaml:"path" json:"path"`
+	Source string `yaml:"source" json:"source"`
 }
 
 type HostIntelligence struct {
@@ -142,7 +168,10 @@ type Telemetry struct {
 
 type Authentication struct {
 	// SensorTokens contains SHA-256 hashes using the sha256:<hex> form, never plaintext tokens.
-	SensorTokens map[string]string `yaml:"sensor_tokens" json:"sensor_tokens"`
+	SensorTokens    map[string]string `yaml:"sensor_tokens" json:"sensor_tokens"`
+	OperatorEnabled bool              `yaml:"operator_enabled" json:"operator_enabled"`
+	SessionTTL      Duration          `yaml:"session_ttl" json:"session_ttl"`
+	MaxSessions     int               `yaml:"max_sessions" json:"max_sessions"`
 }
 
 type AI struct {
@@ -153,10 +182,11 @@ type AI struct {
 
 func Default() Config {
 	return Config{
-		ConfigVersion:    1,
-		Server:           Server{ListenAddress: "0.0.0.0:7842", PublicBaseURL: "https://127.0.0.1:7842", TLSCertificateFile: "data/tls/overwatch.crt", TLSPrivateKeyFile: "data/tls/overwatch.key", ReadTimeout: Duration(15 * time.Second), WriteTimeout: Duration(30 * time.Second), RequestBodyLimitBytes: 1 << 20},
+		ConfigVersion: 1,
+		Server:        Server{ListenAddress: "127.0.0.1:7842", PublicBaseURL: "https://127.0.0.1:7842", TLSCertificateFile: "data/tls/overwatch.crt", TLSPrivateKeyFile: "data/tls/overwatch.key", ReadTimeout: Duration(15 * time.Second), WriteTimeout: Duration(30 * time.Second), RequestBodyLimitBytes: 1 << 20},
+		// #nosec G101 -- development-only loopback credential used by the local Docker Compose fixture.
 		Database:         Database{URL: "postgres://overwatch@127.0.0.1:54329/overwatch?sslmode=disable", MaxConnections: 12, MinConnections: 2},
-		Sensor:           Sensor{ID: "sensor-local", Name: "Local sensor", ControlPlaneURL: "https://127.0.0.1:7842", SpoolDirectory: "data/spool", SpoolMaxBytes: 64 << 20, QueueCapacity: 2048},
+		Sensor:           Sensor{ID: "sensor-local", Name: "Local sensor", CoverageMode: "host-local", ControlPlaneURL: "https://127.0.0.1:7842", SpoolDirectory: "data/spool", SpoolMaxBytes: 64 << 20, QueueCapacity: 2048},
 		AuthorizedScopes: []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"},
 		ScanProfiles: map[string]ScanProfile{
 			"fast":     {Timeout: Duration(3 * time.Minute), BatchSize: 256, MaxParallelBatches: 1},
@@ -164,27 +194,57 @@ func Default() Config {
 			"thorough": {Timeout: Duration(30 * time.Minute), BatchSize: 32, MaxParallelBatches: 1, ServiceDetection: true},
 		},
 		Detections: Detections{Rules: map[string]bool{
-			"asset.new":                      true,
-			"service.new":                    true,
-			"identity.ip_conflict":           true,
-			"sensor.packet_drops":            true,
-			"network.watched_country":        true,
-			"network.suspicious_egress_port": true,
-			"network.beacon_pattern":         true,
-			"network.destination_fanout":     true,
-			"network.dns_tunnel_pattern":     true,
-			"network.nxdomain_burst":         true,
-			"privacy.ad_identifier_movement": true,
-			"host.privilege_mismatch":        true,
-			"host.suspicious_executable":     true,
-			"host.persistence_change":        true,
-			"host.memory_anomaly":            true,
+			"asset.new":                             true,
+			"asset.returned_after_absence":          true,
+			"asset.identity_changed":                true,
+			"asset.role_mismatch":                   true,
+			"service.new":                           true,
+			"service.version_changed":               true,
+			"service.disappeared":                   true,
+			"identity.ip_conflict":                  true,
+			"sensor.packet_drops":                   true,
+			"network.gateway_mac_changed":           true,
+			"network.new_dhcp_server":               true,
+			"network.dns_server_changed":            true,
+			"network.arp_conflict":                  true,
+			"network.new_ipv6_router_advertisement": true,
+			"network.watched_country":               true,
+			"network.suspicious_egress_port":        true,
+			"network.beacon_pattern":                true,
+			"network.destination_fanout":            true,
+			"network.dns_tunnel_pattern":            true,
+			"network.nxdomain_burst":                true,
+			"network.new_domain_for_asset":          true,
+			"network.new_asn_for_asset":             true,
+			"network.new_remote_port_for_asset":     true,
+			"network.rare_destination":              true,
+			"network.large_egress_deviation":        true,
+			"network.new_protocol_for_asset":        true,
+			"network.unusual_time_of_day":           true,
+			"network.encrypted_dns_observed":        true,
+			"tls.new_fingerprint_for_asset":         true,
+			"tls.rare_fingerprint":                  true,
+			"tls.fingerprint_changed":               true,
+			"suricata.alert":                        true,
+			"privacy.ad_identifier_movement":        true,
+			"host.privilege_mismatch":               true,
+			"host.suspicious_executable":            true,
+			"host.persistence_change":               true,
+			"host.memory_anomaly":                   true,
 		}},
-		Retention:          Retention{ObservationsDays: 30, FlowsDays: 14, AuditDays: 365},
-		Telemetry:          Telemetry{Enabled: true, Path: "/metrics"},
-		Authentication:     Authentication{SensorTokens: map[string]string{}},
-		Adapters:           Adapters{Zeek: Adapter{Enabled: true}, Suricata: Adapter{Enabled: true}},
-		Enrichment:         Enrichment{GeoIP: GeoIP{DatabasePath: "data/geoip/dbip-city-lite.mmdb", Source: "DB-IP Lite"}},
+		Retention:      Retention{ObservationsDays: 30, FlowsDays: 14, AuditDays: 365},
+		Telemetry:      Telemetry{Enabled: true, Path: "/metrics"},
+		Authentication: Authentication{SensorTokens: map[string]string{}, SessionTTL: Duration(12 * time.Hour), MaxSessions: 8},
+		Adapters:       Adapters{Zeek: Adapter{Enabled: true}, Suricata: Adapter{Enabled: true}},
+		Enrichment: Enrichment{
+			GeoIP:           GeoIP{DatabasePath: "data/geoip/dbip-city-lite.mmdb", Source: "DB-IP Lite"},
+			ASN:             DatasetFile{Path: "data/enrichment/asn.mmdb", Source: "operator-imported MaxMind-compatible ASN MMDB"},
+			OUI:             DatasetFile{Path: "data/enrichment/oui.csv", Source: "IEEE Registration Authority"},
+			PublicSuffix:    DatasetFile{Path: "data/enrichment/public_suffix_list.dat", Source: "publicsuffix.org"},
+			CloudRanges:     DatasetFile{Path: "data/enrichment/cloud-ranges.json", Source: "official provider ranges"},
+			MaxDatasetBytes: 256 << 20,
+			DatasetMaxAge:   Duration(30 * 24 * time.Hour),
+		},
 		ThreatIntelligence: ThreatIntelligence{WatchedCountryCodes: []string{"CN", "HK", "MO", "CU", "IR", "KP", "RU"}},
 		HostIntelligence:   HostIntelligence{Enabled: true, Interval: Duration(2 * time.Minute), MaxProcesses: 4096, MaxFiles: 4096, HashMaxBytes: 4 << 20},
 	}
@@ -254,6 +314,9 @@ func applyEnvironment(cfg *Config) {
 	if value := os.Getenv("OVERWATCH_GEOIP_DATABASE_PATH"); value != "" {
 		cfg.Enrichment.GeoIP.DatabasePath = value
 	}
+	if value := os.Getenv("OVERWATCH_OPERATOR_AUTH_ENABLED"); strings.EqualFold(value, "true") || value == "1" {
+		cfg.Authentication.OperatorEnabled = true
+	}
 }
 
 func (cfg Config) Validate() error {
@@ -270,8 +333,15 @@ func (cfg Config) Validate() error {
 			problems = append(problems, errors.New("server.listen_address must use an explicit IP address or localhost"))
 		}
 	}
+	if err == nil && !isLoopbackHost(host) && !cfg.Authentication.OperatorEnabled {
+		problems = append(problems, errors.New("authentication.operator_enabled must be true for a non-loopback server.listen_address"))
+	}
 	if cfg.Server.RequestBodyLimitBytes < 1024 || cfg.Server.RequestBodyLimitBytes > 16<<20 {
 		problems = append(problems, errors.New("server.request_body_limit_bytes must be between 1024 and 16777216"))
+	}
+	telemetryPath := strings.TrimSpace(cfg.Telemetry.Path)
+	if telemetryPath == "" || len(telemetryPath) > 256 || !strings.HasPrefix(telemetryPath, "/") || telemetryPath == "/" || pathpkg.Clean(telemetryPath) != telemetryPath || strings.HasPrefix(telemetryPath, "/api") || telemetryPath == "/healthz" || telemetryPath == "/readyz" {
+		problems = append(problems, errors.New("telemetry.path must be a clean non-API path distinct from health and readiness routes"))
 	}
 	if cfg.Server.TLSCertificateFile == "" || cfg.Server.TLSPrivateKeyFile == "" || cfg.Server.TLSCertificateFile == cfg.Server.TLSPrivateKeyFile {
 		problems = append(problems, errors.New("server TLS certificate and private key files must be distinct non-empty paths"))
@@ -285,8 +355,12 @@ func (cfg Config) Validate() error {
 	if parsed, err := url.Parse(cfg.Database.URL); err != nil || (parsed.Scheme != "postgres" && parsed.Scheme != "postgresql") {
 		problems = append(problems, errors.New("database.url must be a PostgreSQL URL"))
 	}
-	if cfg.Sensor.ID == "" || cfg.Sensor.QueueCapacity < 1 || cfg.Sensor.QueueCapacity > 1_000_000 || cfg.Sensor.SpoolMaxBytes < 1<<20 {
+	if !ValidSensorID(cfg.Sensor.ID) || cfg.Sensor.QueueCapacity < 1 || cfg.Sensor.QueueCapacity > 1_000_000 || cfg.Sensor.SpoolMaxBytes < 1<<20 || cfg.Sensor.SpoolMaxBytes > 16<<30 {
 		problems = append(problems, errors.New("sensor id, queue_capacity, or spool_max_bytes is invalid"))
+	}
+	coverageModes := map[string]bool{"host-local": true, "gateway": true, "bridge": true, "mirror-port": true, "pcap-replay": true, "adapter-import": true, "unknown": true}
+	if !coverageModes[cfg.Sensor.CoverageMode] {
+		problems = append(problems, errors.New("sensor.coverage_mode is unsupported"))
 	}
 	if cfg.Capture.PayloadRetention || cfg.Privacy.RetainPayloads {
 		problems = append(problems, errors.New("packet payload retention is not supported in this Overwatch release"))
@@ -297,7 +371,7 @@ func (cfg Config) Validate() error {
 		}
 	}
 	for name, profile := range cfg.ScanProfiles {
-		if strings.TrimSpace(name) == "" || profile.BatchSize < 1 || profile.BatchSize > 1024 || profile.MaxParallelBatches < 1 || profile.MaxParallelBatches > 8 || profile.Timeout.Value() < time.Second {
+		if strings.TrimSpace(name) == "" || len(name) > MaxScanProfileNameBytes || profile.BatchSize < 1 || profile.BatchSize > 1024 || profile.MaxParallelBatches < 1 || profile.MaxParallelBatches > 8 || profile.Timeout.Value() < time.Second {
 			problems = append(problems, fmt.Errorf("scan profile %q is invalid", name))
 		}
 	}
@@ -305,9 +379,18 @@ func (cfg Config) Validate() error {
 		problems = append(problems, errors.New("retention windows must be between 1 and 3650 days"))
 	}
 	for sensorID, tokenHash := range cfg.Authentication.SensorTokens {
-		if sensorID == "" || !strings.HasPrefix(tokenHash, "sha256:") || len(tokenHash) != 71 {
+		if !ValidSensorID(sensorID) || !strings.HasPrefix(tokenHash, "sha256:") || len(tokenHash) != 71 {
 			problems = append(problems, fmt.Errorf("authentication.sensor_tokens entry %q must be sha256:<64 hex characters>", sensorID))
 		}
+	}
+	if cfg.Authentication.SessionTTL.Value() < 15*time.Minute || cfg.Authentication.SessionTTL.Value() > 30*24*time.Hour || cfg.Authentication.MaxSessions < 1 || cfg.Authentication.MaxSessions > 64 {
+		problems = append(problems, errors.New("authentication session_ttl or max_sessions is outside the safe range"))
+	}
+	if cfg.Enrichment.MaxDatasetBytes < 1<<20 || cfg.Enrichment.MaxDatasetBytes > 2<<30 {
+		problems = append(problems, errors.New("enrichment.max_dataset_bytes must be between 1 MiB and 2 GiB"))
+	}
+	if cfg.Enrichment.DatasetMaxAge.Value() < 24*time.Hour || cfg.Enrichment.DatasetMaxAge.Value() > 3650*24*time.Hour {
+		problems = append(problems, errors.New("enrichment.dataset_max_age must be between 24h and 87600h"))
 	}
 	for ruleID := range cfg.Detections.Rules {
 		if strings.TrimSpace(ruleID) == "" || len(ruleID) > 128 {
@@ -336,6 +419,14 @@ func (cfg Config) Validate() error {
 		problems = append(problems, errors.New("AI providers are intentionally disabled in this Overwatch release; deterministic summaries remain available"))
 	}
 	return errors.Join(problems...)
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func (cfg Config) Redacted() Config {

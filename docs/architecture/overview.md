@@ -17,7 +17,7 @@ privileged sensor                         unprivileged control plane
 ┌──────────────────────────┐             ┌─────────────────────────────┐
 │ libpcap / fixture / JSON │             │ strict validation + auth    │
 │ metadata-only decoder    │ normalized  │ identity + flow persistence │
-│ bounded flow table       ├────────────►│ detections + alert lifecycle│
+│ bounded LRU flow table   ├────────────►│ detections + investigations│
 │ host metadata inspector  │ authenticated│ passive DNS attribution     │
 │ bounded durable spool    │ transport   │ scan scheduler + retention │
 └──────────────────────────┘ transport   │ REST v1 + bounded SSE       │
@@ -64,8 +64,9 @@ privileged sensor                         unprivileged control plane
    ranges before scheduling and expands at most the configured target maximum.
 3. The scheduler records the full validated target set, operator, profile,
    scanner version, effective safe options, and expected batch count.
-4. `scanner.Backend` executes the selected implementation. Overwatch ships an
-   Nmap backend, not an Nmap-shaped product API.
+4. `scanner.Selector` chooses `arp-scan` only for an eligible fast scan whose
+   IPv4 targets are all on one directly attached network. Nmap is the required
+   fallback and handles routed, IPv6, service, routine, and thorough work.
 5. Targets are divided into bounded batches. A small worker count runs processes
    with deadlines; target strings are argument-vector elements, never shell
    syntax.
@@ -76,6 +77,9 @@ privileged sensor                         unprivileged control plane
 8. Per-batch exit status, runtime, targets, warnings, and errors are persisted.
    Host/service findings enter normal ingestion, identity, detection, and audit
    paths.
+9. The scheduler compares a bounded normalized snapshot with the immediately
+   previous scan of the same sensor, scope, and profile. Deterministic changes
+   are persisted without deleting either scan's source findings.
 
 Profiles are explicit:
 
@@ -92,8 +96,15 @@ fragmentation, credential guessing, or evasion.
 
 The production capture interface is intentionally narrow: open an interface,
 decode metadata, emit a versioned event, report a real diagnostic on failure.
-The default build is fixture-only so it cannot imply capture success without
-libpcap. Build live capture with `-tags libpcap` after installing headers.
+The default build is replay-only so it cannot imply capture success without
+libpcap. Build the separate live sensor with `-tags libpcap` after installing
+headers.
+
+Placement and capability are separate facts. Each sensor persists one of
+`host-local`, `gateway`, `bridge`, `mirror-port`, `pcap-replay`,
+`adapter-import`, or `unknown`, plus a bounded capability set. Health reports
+expected visibility and blind spots; it does not treat a functioning host-local
+sensor as full-LAN observation.
 
 Supported decoding in this release:
 
@@ -108,10 +119,21 @@ Supported decoding in this release:
 - mDNS and SSDP discovery classification.
 - QUIC-shaped UDP flows; TLS reassembly and QUIC handshake extraction are deferred.
 
-Zeek conn JSON and Suricata EVE flow JSON adapters are version-attributed,
-unknown-field tolerant, size bounded, fixture/fuzz tested, Community Flow ID
-aware, and payload-free. Invalid normalized events still traverse the control
-plane quarantine contract.
+Zeek JSON and Suricata EVE adapters are version-attributed, unknown-field
+tolerant, size bounded, fixture/fuzz tested, Community ID aware, and
+payload-free. Suricata normalization covers `alert`, `flow`, `dns`, `tls`,
+`quic`, `anomaly`, `stats`, `dhcp`, and metadata-only `fileinfo`. JA4 emitted by
+Suricata TLS/QUIC is retained as bounded evidence. Malformed records increment
+adapter failure state and quarantine bounded context; valid later records
+continue. Community ID is a correlation value and never replaces Overwatch's
+primary IDs.
+
+Flow-table pressure uses deterministic least-recently-active eviction. The
+evicted aggregate is emitted with `partial=true`, `capture_complete=false`, and
+`flush_reason=capacity`; capture continues. Idle, active-timeout, shutdown, and
+manual flush reasons remain explicit. Sensor health persists bounded queue,
+flow-table, spool, delivery, decode, drop, and lag counters without arbitrary
+IP/domain labels.
 
 The same sensor can run a bounded host inspector beside live capture. It reads
 process identity/executable metadata, shallow configured persistence and
@@ -145,8 +167,9 @@ Rules:
   `identity_actions` reversible record, and add an audit event.
 
 This link-based merge is deliberately reversible and avoids lossy record
-rewrites. Candidate scoring, vendor/OUI data, and a polished merge workbench are
-known alpha.2 items.
+rewrites. OUI manufacturer evidence is local context and stays separate from
+the operator label, inferred device type, DHCP/mDNS identity, and asset role.
+Candidate scoring and a polished merge workbench remain later work.
 
 ## Database model
 
@@ -157,15 +180,22 @@ from the canonical bidirectional key and backfills older rows as explicitly
 inferred; `000004` adds passive domain attribution, detection context, and
 host-monitor coverage without changing the immutable earlier migrations;
 `000005` adds one-way advertising-identifier sightings and retention indexes.
+`000006` adds coverage/capacity state, Community ID, Suricata and JA4 evidence,
+dataset registry and flow enrichment, TTL-aware domain attribution, asset
+roles/baselines, investigations, suppressions, scan diffs, and bounded indexed
+search. `000007` adds the single operator credential and opaque session hashes.
+`000008` removes legacy rejected-event bodies, constrains quarantine to a
+diagnostic-only envelope, and refreshes identifier/enrichment search coverage.
 
 High-volume tables have time/order indexes and explicit configured retention.
 Overwatch does not yet claim production-scale time partitioning; introducing it
 without representative load and a migration/rollback story would add risk.
 
 The retention job runs at control-plane startup and every 24 hours. It deletes
-expired observations, flows, audit events, and quarantine rows transactionally,
-records counts/status, and exposes dry-run preview through the CLI. Assets and
-their durable operator identity labels are not implicitly deleted by retention.
+expired observations, passive domain-resolution rows, flows and their search
+registry entries, audit events, and quarantine rows transactionally, records
+counts/status, and exposes dry-run preview through the CLI. Assets and their
+durable operator identity labels are not implicitly deleted by retention.
 
 ## Detections
 
@@ -187,23 +217,66 @@ Implemented detectors:
 - One-way advertising-identifier movement across distinct device identities.
 - Host privilege mismatch and unusual executable location.
 - Persistence-path changes and suspicious executable memory mappings.
+- Suricata signature evidence and JA4 novelty after a mature asset baseline.
+- Mature-baseline novelty for registrable domains, destination ASNs, protocols,
+  remote ports, and active hours when the corresponding rule is enabled.
+- Median/MAD outbound-volume deviation and conservative operator-role mismatch.
+- New DHCP/DNS/IPv6-router identity, ARP/gateway identity change, returned asset,
+  and service version/disappearance where the visible metadata supports them.
 
 Configured rules can be disabled safely. Alerts support acknowledge, resolve,
 suppress, and reopen; every transition is locked, versioned, and audited. The
 console never describes statistical novelty as malicious. Maxine supplies the
 hardware/host threat lens and competing explanations without actor attribution.
-Per-asset learned baselines and signer reputation remain future work.
+
+Every detection also enters a bounded investigation correlation window. The
+key prefers Community ID or JA4 when present and otherwise uses asset,
+destination, rule family, and time. A centralized additive score is clamped to
+0–100 and persisted with its explanation; cloud context can reduce priority and
+a matching scoped suppression contributes `-100`. This score orders operator
+work and is not a statistical probability. Suppressions never delete evidence.
+
+Domain attribution is modeled as evidence rather than a permanent IP property.
+Exact TLS/QUIC names outrank client-scoped DNS answers inside TTL; the schema
+retains confidence, basis, evidence time, alternatives, and whether a
+destination is shared. Public-suffix-aware registrable domains drive novelty
+and suppression matching.
+
+ASN MMDB, OUI CSV, and combined AWS/Azure/GCP/Cloudflare range data are loaded
+locally at startup and matched without per-event network calls. Dataset imports
+are bounded, validated, checksummed, and atomic. Runtime PSL normalization uses
+the version embedded by `x/net/publicsuffix`; the separately managed PSL file
+is validated but not hot-loaded in v1.2. Signer reputation remains future work.
 
 ## API and live updates
 
 The REST surface is versioned at `/api/v1`; OpenAPI is checked into
-`docs/api/openapi.yaml`. Collections use bounded limits and cursor pagination
-where large results justify it. Errors have stable code/message/request ID
-fields. All SQL parameters are bound values.
+`docs/api/openapi.yaml` and generates the low-level TypeScript schema. New
+surfaces include investigations, asset roles/timelines, search, suppressions,
+dataset state, scan diffs, privacy summaries, and operator sessions. Collections
+use bounded limits and cursor pagination where large results justify it. Errors
+have stable code/message/request ID fields. All SQL parameters are bound values.
 
 SSE was chosen over WebSockets because the current live path is one-way server
 invalidation. It works with normal HTTP semantics, requires less protocol state,
 and has heartbeat/cancellation plus bounded subscriber queues.
+
+## Operator authentication
+
+The safe server default is loopback. Configuration rejects a non-loopback bind
+unless single-operator authentication is enabled, and startup additionally
+requires the credential to be initialized. The password is stored as an
+Argon2id encoded parameter string with a random salt. Login creates independent
+cryptographically random session and CSRF values; PostgreSQL keeps only their
+hashes. Sessions expire, track bounded last use, bind to a user-agent hash, and
+are capped by configuration. Password changes and the revoke-all command
+invalidate existing sessions.
+
+When enabled, the authentication middleware protects the console, REST, SSE,
+configuration, OpenAPI, metrics, scan controls, and mutations. Only minimal
+health/readiness and login/session-bootstrap routes remain public. Sensor event
+ingestion retains its separate sensor-ID/bearer-token boundary. Unsafe browser
+requests require JSON, a same-origin HTTPS request, and the matching CSRF token.
 
 ## Web console
 
@@ -221,14 +294,17 @@ The browser never calls fetch from scattered components: `web/src/lib/api.ts`
 is the typed boundary and React Query centralizes caching/invalidation. Error,
 loading, empty, desktop, and mobile states are covered by unit or E2E checks;
 the reconnecting state is implemented and exposed visibly but is not yet
-fault-injection tested.
+fault-injection tested. Authentication is an outer application gate; successful
+login keeps the opaque session out of local storage, authenticated SSE starts
+only after session establishment, and logout clears query state.
 
 ## Shutdown and failure semantics
 
 - Control-plane shutdown cancels the scheduler, kills active scan process
   groups, closes SSE, and gives HTTP ten seconds to drain.
-- Sensor capture backpressure returns an error when the bounded flow table or
-  disk spool cannot accept evidence. It does not silently discard old events.
+- Sensor flow pressure emits the least-recently-active aggregate as explicitly
+  partial and continues. A full disk spool still rejects newest evidence rather
+  than deleting older accepted events.
 - Corrupt spool files move to quarantine; valid older records continue in order.
 - Database unavailability leaves sensor events durable for later idempotent
   replay.

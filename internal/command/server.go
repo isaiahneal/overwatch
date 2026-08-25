@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -44,8 +46,30 @@ func runServer(parent context.Context, cfg config.Config) error {
 	if err := store.ConfigureGeoIP(cfg.Enrichment.GeoIP.DatabasePath, cfg.Enrichment.GeoIP.Source); err != nil {
 		return err
 	}
+	if err := store.ConfigureLocalEnrichment(cfg.Enrichment); err != nil {
+		return err
+	}
 	if err := postgres.Migrate(ctx, store.Pool()); err != nil {
 		return fmt.Errorf("apply migrations: %w", err)
+	}
+	reconciledScans, err := scheduler.ReconcileInterruptedScans(ctx, store, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	if reconciledScans > 0 {
+		logger.Warn("reconciled scans interrupted by prior control-plane process", "scans", reconciledScans)
+	}
+	if cfg.Authentication.OperatorEnabled {
+		initialized, _, err := store.OperatorAuthStatus(ctx)
+		if err != nil {
+			return fmt.Errorf("inspect operator authentication: %w", err)
+		}
+		host, _, _ := net.SplitHostPort(cfg.Server.ListenAddress)
+		ip := net.ParseIP(host)
+		loopback := strings.EqualFold(host, "localhost") || (ip != nil && ip.IsLoopback())
+		if !loopback && !initialized {
+			return errors.New("operator authentication must be initialized with 'overwatch auth set-password' before binding beyond loopback")
+		}
 	}
 	validator, err := discovery.NewScopeValidator(cfg.AuthorizedScopes, 4096)
 	if err != nil {
@@ -54,8 +78,9 @@ func runServer(parent context.Context, cfg config.Config) error {
 	bus := events.NewBus(32)
 	metrics := &telemetry.Metrics{}
 	go runRetentionLoop(ctx, store, cfg.Retention, metrics, logger)
-	scanBackend := scanner.Runner{Executable: "nmap", Scope: validator}
-	scanScheduler := scheduler.New(ctx, store, validator, scanBackend, cfg.ScanProfiles, bus, metrics)
+	nmapBackend := scanner.Runner{Executable: "nmap", Scope: validator}
+	scanBackend := scanner.Selector{ARP: scanner.ARPScan{Executable: "arp-scan", Scope: validator}, Nmap: nmapBackend}
+	scanScheduler := scheduler.New(ctx, store, validator, scanBackend, cfg.ScanProfiles, cfg.Sensor.ID, bus, metrics)
 	defer scanScheduler.Close()
 	apiServer := api.New(cfg, store, scanScheduler, bus, metrics, logger)
 	httpServer := &http.Server{
@@ -79,7 +104,7 @@ func runServer(parent context.Context, cfg config.Config) error {
 		}
 		return fmt.Errorf("serve control plane: %w", err)
 	case <-ctx.Done():
-		shutdownContext, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		shutdownContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		if err := httpServer.Shutdown(shutdownContext); err != nil {
 			return fmt.Errorf("graceful shutdown: %w", err)

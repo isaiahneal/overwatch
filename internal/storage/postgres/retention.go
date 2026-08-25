@@ -27,8 +27,11 @@ func (s *Store) RunRetention(ctx context.Context, policy config.Retention, now t
 		cutoff time.Time
 	}{
 		{"observations", "observed_at", result.Cutoffs["observations"]},
+		{"domain_resolutions", "last_seen", result.Cutoffs["observations"]},
 		{"flows", "last_seen", result.Cutoffs["flows"]},
+		{"ja4_observations", "last_seen", result.Cutoffs["observations"]},
 		{"advertising_identifier_sightings", "last_seen", result.Cutoffs["observations"]},
+		{"operator_sessions", "expires_at", now},
 		{"audit_events", "occurred_at", result.Cutoffs["audit"]},
 		{"ingestion_failures", "quarantined_at", result.Cutoffs["observations"]},
 	}
@@ -51,8 +54,26 @@ func (s *Store) RunRetention(ctx context.Context, policy config.Retention, now t
 	if err != nil {
 		return result, fmt.Errorf("begin retention: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	for _, table := range tables {
+		if table.name == "flows" {
+			// Search entries are polymorphic and therefore cannot carry a foreign key
+			// to flows. Lock the expired flow rows before removing their registry
+			// entries so concurrent ingestion cannot leave a dead search route.
+			_, cleanupErr := tx.Exec(ctx, `DELETE FROM search_entries AS search
+				USING (
+					SELECT id
+					FROM flows
+					WHERE last_seen < $1
+					FOR UPDATE
+				) AS expired
+				WHERE search.resource_type = 'flow'
+				  AND search.resource_id = expired.id`, table.cutoff)
+			if cleanupErr != nil {
+				_, _ = s.pool.Exec(context.WithoutCancel(ctx), `UPDATE retention_jobs SET status='failed',finished_at=now(),error=$2 WHERE id=$1`, result.JobID, cleanupErr.Error())
+				return result, fmt.Errorf("retain flow search entries: %w", cleanupErr)
+			}
+		}
 		query := fmt.Sprintf("DELETE FROM %s WHERE %s < $1", table.name, table.column)
 		command, deleteErr := tx.Exec(ctx, query, table.cutoff)
 		if deleteErr != nil {

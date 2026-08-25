@@ -13,6 +13,66 @@
 7. Start the control plane, verify `/readyz`, then start one sensor and watch
    spool depth/duplicate counters before the rest.
 
+## Upgrade from 1.1.0 to 1.2.0
+
+Version 1.2 adds migrations `000006_home_lab_intelligence.sql`,
+`000007_operator_security.sql`, and
+`000008_search_and_quarantine_hardening.sql`; migration level moves from 5 to
+8. They are forward-only. Existing observations, flows, alerts, scan history,
+and sensor event contracts remain readable/ingestible. New flow completeness,
+sensor coverage, asset-role, and scanner-backend columns receive conservative
+defaults for historical rows rather than rewriting their evidence.
+
+Migration 8 deliberately replaces any legacy rejected-event body with a
+diagnostic byte count. Rejected bodies could contain the exact payload or
+credential fields the metadata-only boundary prohibits, so they are not
+preserved. The diagnostic rows themselves, including their reason and time,
+remain intact; configured time retention handles later deletion. The migration
+also refreshes search entries for existing assets, flows, and alerts.
+
+If the 1.1 configuration binds `0.0.0.0` or another non-loopback address, first
+make an upgrade copy that binds `127.0.0.1:7842` and uses the matching loopback
+`public_base_url`. The 1.2 binary validates configuration before every command,
+including migration and auth commands, so an unauthenticated wildcard config
+will fail before it can initialize the password.
+
+Take a logical backup as well as a volume snapshot before applying the
+migration. For the Compose development database:
+
+```bash
+docker compose -f deploy/compose/compose.yaml exec -T postgres \
+  pg_dump -U overwatch -d overwatch -Fc > overwatch-before-1.2.dump
+overwatch migrate status
+overwatch migrate up
+overwatch migrate status
+```
+
+Store `overwatch-before-1.2.dump` away from the database volume and verify it is
+non-empty. Use the correct database/user for a non-Compose installation. To
+roll back the release, stop the 1.2 server and sensors and restore the complete
+pre-upgrade backup into a clean PostgreSQL database. There are deliberately no
+down migrations and no supported workflow that drops only the new tables.
+
+Before enabling LAN access, initialize the operator credential locally:
+
+```bash
+overwatch auth set-password
+overwatch auth status
+```
+
+Then enable `authentication.operator_enabled`, choose an explicit LAN listen
+address, and update the HTTPS public URL together. Existing 1.1 wildcard
+configurations with operator auth disabled are rejected; this is the intended
+safe failure. Keep loopback during the upgrade if remote browser acceptance is
+not yet ready.
+
+Add `sensor.coverage_mode` to explicit configuration. `host-local` is the
+honest choice for an ordinary endpoint sensor; use `gateway`, `bridge`, or
+`mirror-port` only when the sensor is actually placed there. Import desired
+local datasets, then restart the control plane to load changed ASN, OUI, and
+cloud files. The optional managed PSL file is validated but is not hot-loaded
+in 1.2.
+
 Migrations are checksum-protected and forward-only in Overwatch. The foundational
 `000001` migration is documented as irreversible because dropping the new model
 would destroy data. Restore the backup to roll back; do not edit an applied SQL

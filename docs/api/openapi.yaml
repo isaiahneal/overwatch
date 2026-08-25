@@ -1,10 +1,15 @@
 openapi: 3.1.0
 info:
   title: Overwatch API
-  version: 1.1.0
-  description: Local-first network, endpoint, and host-behavior intelligence API.
+  version: 1.2.0
+  description: >-
+    Local-first, single-operator home-lab network detection and asset intelligence.
+    Packet payloads, message contents, credentials, process arguments,
+    process environments, and file contents are outside the contract.
 servers:
   - url: https://127.0.0.1:7842/api/v1
+security:
+  - operatorCookie: []
 paths:
   /version:
     get:
@@ -20,91 +25,785 @@ paths:
     get:
       operationId: listAssets
       parameters:
-        - {name: limit, in: query, schema: {type: integer, maximum: 200}}
-        - {name: cursor, in: query, schema: {type: string}}
-        - {name: q, in: query, schema: {type: string}}
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/Cursor"}
+        - {name: q, in: query, schema: {type: string, maxLength: 256}}
       responses:
-        "200": {description: Cursor-paginated asset inventory; `this_device` identifies the exact local sensor host when its sensor ID and assigned interface address both match}
+        "200": {description: Cursor-paginated asset inventory}
   /assets/{id}:
     get:
       operationId: getAsset
-      parameters:
-        - {name: id, in: path, required: true, schema: {type: string}}
+      parameters: [{$ref: "#/components/parameters/ID"}]
       responses:
-        "200": {description: Asset identity and evidence detail, including the derived `this_device` marker}
-        "404": {description: Asset not found}
+        "200": {description: Asset identity and evidence detail}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /assets/{id}/role:
+    patch:
+      operationId: updateAssetRole
+      parameters: [{$ref: "#/components/parameters/ID"}]
+      security: [{operatorCookie: [], csrfHeader: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AssetRolePatch"}
+      responses:
+        "200": {description: Audited role update}
+  /assets/{id}/timeline:
+    get:
+      operationId: getAssetTimeline
+      parameters:
+        - {$ref: "#/components/parameters/ID"}
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/Cursor"}
+        - {name: from, in: query, schema: {type: string, format: date-time}}
+        - {name: to, in: query, schema: {type: string, format: date-time}}
+        - {name: types, in: query, schema: {type: string, maxLength: 1024}}
+      responses:
+        "200":
+          description: Bounded persisted asset timeline
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TimelinePage"}
   /assets/{id}/merge:
     post:
       operationId: mergeAssetIdentity
-      description: Reversibly merge a source identity into a target root asset with audit history.
-      parameters:
-        - {name: id, in: path, required: true, schema: {type: string}}
+      parameters: [{$ref: "#/components/parameters/ID"}]
+      security: [{operatorCookie: [], csrfHeader: []}]
       responses:
-        "200": {description: Recorded reversible identity action}
-        "409": {description: Merge precondition failed}
+        "200": {description: Reversible audited merge}
   /assets/{id}/split:
     post:
       operationId: splitAssetIdentity
-      description: Restore a previously merged source identity as a root asset with audit history.
-      parameters:
-        - {name: id, in: path, required: true, schema: {type: string}}
+      parameters: [{$ref: "#/components/parameters/ID"}]
+      security: [{operatorCookie: [], csrfHeader: []}]
       responses:
-        "200": {description: Recorded reversible identity action}
-        "409": {description: Asset is not currently merged}
+        "200": {description: Reversible audited split}
   /flows:
     get:
       operationId: listFlows
+      parameters: [{$ref: "#/components/parameters/Limit"}, {$ref: "#/components/parameters/Cursor"}]
       responses:
-        "200": {description: Cursor-paginated flows with canonical counters, observed initiator/responder direction, asset identities, passive-DNS/TLS-SNI domain attribution, device classes, derived `this_device` endpoint markers, approximate local GeoIP/watchlist enrichment, and evidence-backed traffic classifications}
-  /discovery/suggestions:
-    get:
-      operationId: listDiscoverySuggestions
-      description: Lists attached, authorized private IPv4 networks reduced to a bounded prefix for one-click discovery.
-      responses:
-        "200": {description: Authorized attached-network suggestions}
+        "200":
+          description: Flows with Community ID, partial state, local enrichment, and evidence-backed domain attribution
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/FlowPage"}
   /alerts:
     get:
       operationId: listAlerts
       responses:
-        "200": {description: Explainable alerts with confidence, evidence, recommendations, and optional Maxine threat-lens metadata}
+        "200": {description: Explainable detection alerts}
   /alerts/{id}/{action}:
     post:
       operationId: updateAlert
       parameters:
-        - {name: id, in: path, required: true, schema: {type: string}}
+        - {$ref: "#/components/parameters/ID"}
         - {name: action, in: path, required: true, schema: {type: string, enum: [acknowledge, resolve, suppress, reopen]}}
+      security: [{operatorCookie: [], csrfHeader: []}]
       responses:
-        "200": {description: Updated alert}
+        "200": {description: Audited alert update}
+  /investigations:
+    get:
+      operationId: listInvestigations
+      parameters:
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/Cursor"}
+        - {name: status, in: query, schema: {type: string, enum: [open, acknowledged, resolved]}}
+      responses:
+        "200":
+          description: Risk-prioritized correlated investigations
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/InvestigationPage"}
+  /investigations/{id}:
+    get:
+      operationId: getInvestigation
+      parameters: [{$ref: "#/components/parameters/ID"}]
+      responses:
+        "200":
+          description: Investigation with score breakdown and supporting evidence
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Investigation"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /investigations/{id}/evidence:
+    get:
+      operationId: listInvestigationEvidence
+      parameters:
+        - {$ref: "#/components/parameters/ID"}
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/Cursor"}
+      responses:
+        "200":
+          description: Bounded chronological investigation evidence page, newest first
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/InvestigationEvidencePage"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /investigations/{id}/{action}:
+    post:
+      operationId: updateInvestigation
+      parameters:
+        - {$ref: "#/components/parameters/ID"}
+        - {name: action, in: path, required: true, schema: {type: string, enum: [acknowledge, resolve, reopen]}}
+      security: [{operatorCookie: [], csrfHeader: []}]
+      responses:
+        "200": {description: Audited investigation lifecycle update}
+  /search:
+    get:
+      operationId: globalSearch
+      parameters:
+        - {name: q, in: query, required: true, schema: {type: string, minLength: 1, maxLength: 256}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+      responses:
+        "200":
+          description: Bounded indexed cross-resource search
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SearchResponse"}
+  /suppressions:
+    get:
+      operationId: listSuppressions
+      parameters: [{$ref: "#/components/parameters/Limit"}, {$ref: "#/components/parameters/Cursor"}]
+      responses:
+        "200":
+          description: Auditable scoped suppressions
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SuppressionPage"}
+    post:
+      operationId: createSuppression
+      security: [{operatorCookie: [], csrfHeader: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CreateSuppressionInput"}
+      responses:
+        "201":
+          description: Created suppression
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Suppression"}
+  /suppressions/{id}:
+    delete:
+      operationId: deleteSuppression
+      parameters: [{$ref: "#/components/parameters/ID"}]
+      security: [{operatorCookie: [], csrfHeader: []}]
+      responses:
+        "204": {description: Suppression disabled; evidence retained}
   /scans:
     get:
       operationId: listScans
+      parameters:
+        - {$ref: "#/components/parameters/Limit"}
       responses:
-        "200": {description: Scan history}
+        "200":
+          description: Bounded scan history with effective backend and version
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ScanPage"}
     post:
       operationId: scheduleScan
+      security: [{operatorCookie: [], csrfHeader: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ScheduleScanInput"}
       responses:
-        "202": {description: Scope-validated scan accepted}
-        "400": {description: Scope or profile rejected}
+        "202":
+          description: Scope-validated scan accepted
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ScanRun"}
+        "400":
+          description: Scope, profile, or sensor identity rejected
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/APIError"}
+        "500":
+          description: Sensor identity lookup failed
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/APIError"}
+        "503":
+          description: Scan scheduler capacity temporarily unavailable; retry later
+          headers:
+            Retry-After:
+              schema: {type: integer, minimum: 1}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/APIError"}
+  /scans/{id}/cancel:
+    post:
+      operationId: cancelScan
+      parameters: [{$ref: "#/components/parameters/ID"}]
+      security: [{operatorCookie: [], csrfHeader: []}]
+      responses:
+        "202": {description: Cancellation requested}
+  /scans/{id}/diff:
+    get:
+      operationId: getScanDiff
+      parameters: [{$ref: "#/components/parameters/ID"}]
+      responses:
+        "200":
+          description: Changes since the prior comparable normalized scan
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ScanDiff"}
+  /discovery/suggestions:
+    get:
+      operationId: listDiscoverySuggestions
+      responses:
+        "200": {description: Attached, authorized, bounded IPv4 suggestions}
+  /sensors:
+    get:
+      operationId: listSensors
+      responses:
+        "200":
+          description: Sensor health, placement, capabilities, utilization, and blind spots
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SensorResponse"}
+  /datasets:
+    get:
+      operationId: listDatasets
+      responses:
+        "200":
+          description: Durable local enrichment dataset state
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DatasetResponse"}
+  /privacy:
+    get:
+      operationId: getPrivacySummary
+      responses:
+        "200":
+          description: Metadata-only advertising, analytics, attribution, and messaging context
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PrivacySummary"}
   /events:
     post:
       operationId: ingestEvent
       security: [{sensorBearer: []}]
       responses:
-        "202": {description: Validated network, service, sensor-health, or bounded host-metadata event ingested idempotently}
-        "401": {description: Sensor authentication failed}
-        "422": {description: Event quarantined}
+        "202": {description: Metadata event ingested idempotently}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "422": {description: Invalid event quarantined with bounded diagnostic context}
   /events/stream:
     get:
       operationId: streamEvents
       responses:
-        "200": {description: Server-sent live update stream}
-  /sensors:
+        "200": {description: Authenticated server-sent update stream}
+  /config:
     get:
-      operationId: listSensors
+      operationId: getPublicConfig
       responses:
-        "200": {description: Sensor packet health plus explicit host process, file, and memory-map coverage state}
+        "200": {description: Redacted operator configuration}
+  /openapi.yaml:
+    get:
+      operationId: getOpenAPI
+      responses:
+        "200": {description: Canonical OpenAPI contract}
+  /auth/session:
+    get:
+      operationId: getAuthSession
+      security: []
+      responses:
+        "200":
+          description: Current single-operator session state
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AuthSession"}
+  /auth/login:
+    post:
+      operationId: operatorLogin
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [password]
+              properties:
+                password: {type: string, minLength: 1, maxLength: 1024, format: password}
+      responses:
+        "200":
+          description: Secure opaque session established
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AuthSession"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "429": {description: Bounded login rate limit reached}
+  /auth/logout:
+    post:
+      operationId: operatorLogout
+      security: [{operatorCookie: [], csrfHeader: []}]
+      responses:
+        "200": {description: Session revoked and cookies expired}
 components:
   securitySchemes:
-    sensorBearer:
-      type: http
-      scheme: bearer
+    operatorCookie: {type: apiKey, in: cookie, name: overwatch_session}
+    csrfHeader: {type: apiKey, in: header, name: X-CSRF-Token}
+    sensorBearer: {type: http, scheme: bearer}
+  parameters:
+    ID:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, minLength: 1, maxLength: 192}
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+    Cursor:
+      name: cursor
+      in: query
+      schema: {type: string, maxLength: 1024}
+  responses:
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/APIError"}
+    Unauthorized:
+      description: Authentication failed
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/APIError"}
+  schemas:
+    APIError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id]
+          properties:
+            code: {type: string}
+            message: {type: string}
+            request_id: {type: string}
+    AssetRole:
+      type: string
+      enum: [workstation, phone, tablet, server, network-device, printer, television, iot, gaming-console, unknown]
+    AssetRolePatch:
+      type: object
+      additionalProperties: false
+      required: [role]
+      properties:
+        role: {$ref: "#/components/schemas/AssetRole"}
+        reason: {type: string, maxLength: 1024}
+    CoverageMode:
+      type: string
+      enum: [host-local, gateway, bridge, mirror-port, pcap-replay, adapter-import, unknown]
+    SensorID:
+      type: string
+      minLength: 1
+      maxLength: 128
+      pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    Sensor:
+      type: object
+      required: [id, name, version, host, capture_state, packet_rate, packet_drops, spool_bytes, clock_drift_ms, host_monitor_state, host_processes_inspected, host_files_inspected, host_memory_regions_inspected, host_coverage, coverage_mode, capabilities, expected_visibility, blind_spots, flow_table_entries, flow_table_capacity, flow_table_utilization, capacity_flow_flushes, decode_failures, event_queue_entries, event_queue_capacity, event_queue_utilization, spool_capacity_bytes, spool_utilization, spool_rejected_events, capture_to_ingestion_lag_ms]
+      properties:
+        id: {$ref: "#/components/schemas/SensorID"}
+        name: {type: string}
+        version: {type: string}
+        host: {type: string}
+        capture_state: {type: string}
+        last_heartbeat: {type: string, format: date-time}
+        packet_rate: {type: number}
+        packet_drops: {type: integer, minimum: 0}
+        spool_bytes: {type: integer, minimum: 0}
+        clock_drift_ms: {type: integer}
+        host_monitor_state: {type: string}
+        last_host_scan: {type: string, format: date-time}
+        host_processes_inspected: {type: integer, minimum: 0}
+        host_files_inspected: {type: integer, minimum: 0}
+        host_memory_regions_inspected: {type: integer, minimum: 0}
+        host_coverage: {type: array, items: {type: string}}
+        coverage_mode: {$ref: "#/components/schemas/CoverageMode"}
+        capabilities: {type: array, maxItems: 32, items: {type: string}}
+        expected_visibility: {type: array, maxItems: 32, items: {type: string}}
+        blind_spots: {type: array, maxItems: 32, items: {type: string}}
+        flow_table_entries: {type: integer, minimum: 0}
+        flow_table_capacity: {type: integer, minimum: 0}
+        flow_table_utilization: {type: number, minimum: 0, maximum: 1}
+        capacity_flow_flushes: {type: integer, minimum: 0}
+        decode_failures: {type: integer, minimum: 0}
+        event_queue_entries: {type: integer, minimum: 0}
+        event_queue_capacity: {type: integer, minimum: 0}
+        event_queue_utilization: {type: number, minimum: 0, maximum: 1}
+        spool_capacity_bytes: {type: integer, minimum: 0}
+        spool_utilization: {type: number, minimum: 0, maximum: 1}
+        spool_rejected_events: {type: integer, minimum: 0}
+        last_successful_delivery: {type: string, format: date-time}
+        capture_to_ingestion_lag_ms: {type: integer, minimum: 0}
+    SensorResponse:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, maxItems: 200, items: {$ref: "#/components/schemas/Sensor"}}
+    DomainAttribution:
+      type: object
+      required: [id, domain, normalized_domain, resolved_ip, flow_time, source, confidence, basis, selected, shared_destination]
+      properties:
+        id: {type: string}
+        domain: {type: string}
+        normalized_domain: {type: string}
+        public_suffix: {type: string}
+        registrable_domain: {type: string}
+        subdomain: {type: string}
+        resolved_ip: {type: string}
+        client_ip: {type: string}
+        resolution_time: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        flow_time: {type: string, format: date-time}
+        source: {type: string}
+        confidence: {type: number, minimum: 0, maximum: 1}
+        basis: {type: string}
+        selected: {type: boolean}
+        shared_destination: {type: boolean}
+    FlowEnrichment:
+      type: object
+      properties:
+        asn: {type: integer, minimum: 0}
+        asn_organization: {type: string}
+        network_prefix: {type: string}
+        cloud_provider: {type: string}
+        cloud_service: {type: string}
+        cloud_region: {type: string}
+        source_dataset: {type: string}
+        dataset_version: {type: string}
+        confidence: {type: number, minimum: 0, maximum: 1}
+        match_basis: {type: string}
+    GeoLocation:
+      type: object
+      required: [scope, approximate, database_available, country_watched]
+      properties:
+        scope: {type: string, enum: [local, external, special, unknown]}
+        city: {type: string}
+        region: {type: string}
+        country: {type: string}
+        country_code: {type: string}
+        continent_code: {type: string}
+        latitude: {type: number}
+        longitude: {type: number}
+        approximate: {type: boolean}
+        source: {type: string}
+        database_available: {type: boolean}
+        country_watched: {type: boolean}
+        watchlist_reason: {type: string}
+    FlowEndpoint:
+      type: object
+      required: [ip, port, name, device_type, domains, local, this_device, geo]
+      properties:
+        ip: {type: string}
+        port: {type: integer, minimum: 0, maximum: 65535}
+        asset_id: {type: string}
+        name: {type: string}
+        device_type: {type: string}
+        vendor: {type: string}
+        domains: {type: array, maxItems: 5, items: {type: string}}
+        local: {type: boolean}
+        this_device: {type: boolean}
+        geo: {$ref: "#/components/schemas/GeoLocation"}
+    TrafficClassification:
+      type: object
+      required: [category, service, confidence, basis]
+      properties:
+        category: {type: string, enum: [advertising, analytics, attribution, messaging, destination-risk]}
+        service: {type: string}
+        provider: {type: string}
+        domain: {type: string}
+        confidence: {type: number, minimum: 0, maximum: 1}
+        basis: {type: string}
+    Flow:
+      type: object
+      required: [id, sensor_id, protocol, source_ip, source_port, destination_ip, destination_port, packets_forward, packets_reverse, bytes_forward, bytes_reverse, first_seen, last_seen, direction, initiator_ip, initiator_port, responder_ip, responder_port, initiator_packets, responder_packets, initiator_bytes, responder_bytes, initiator_inferred, initiator, responder, intelligence, partial, capture_complete, domain_attributions, enrichment]
+      properties:
+        id: {type: string}
+        sensor_id: {$ref: "#/components/schemas/SensorID"}
+        protocol: {type: string}
+        source_ip: {type: string}
+        source_port: {type: integer, minimum: 0, maximum: 65535}
+        destination_ip: {type: string}
+        destination_port: {type: integer, minimum: 0, maximum: 65535}
+        packets_forward: {type: integer, minimum: 0}
+        packets_reverse: {type: integer, minimum: 0}
+        bytes_forward: {type: integer, minimum: 0}
+        bytes_reverse: {type: integer, minimum: 0}
+        first_seen: {type: string, format: date-time}
+        last_seen: {type: string, format: date-time}
+        direction: {type: string}
+        initiator_ip: {type: string}
+        initiator_port: {type: integer, minimum: 0, maximum: 65535}
+        responder_ip: {type: string}
+        responder_port: {type: integer, minimum: 0, maximum: 65535}
+        initiator_packets: {type: integer, minimum: 0}
+        responder_packets: {type: integer, minimum: 0}
+        initiator_bytes: {type: integer, minimum: 0}
+        responder_bytes: {type: integer, minimum: 0}
+        initiator_inferred: {type: boolean}
+        initiator: {$ref: "#/components/schemas/FlowEndpoint"}
+        responder: {$ref: "#/components/schemas/FlowEndpoint"}
+        intelligence: {type: array, maxItems: 32, items: {$ref: "#/components/schemas/TrafficClassification"}}
+        community_id: {type: string}
+        partial: {type: boolean}
+        capture_complete: {type: boolean}
+        flush_reason: {type: string, enum: [idle-timeout, active-timeout, capacity, shutdown, manual]}
+        domain_attributions: {type: array, maxItems: 8, items: {$ref: "#/components/schemas/DomainAttribution"}}
+        enrichment: {$ref: "#/components/schemas/FlowEnrichment"}
+    FlowPage:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, maxItems: 200, items: {$ref: "#/components/schemas/Flow"}}
+        next_cursor: {type: string}
+    ScoreComponent:
+      type: object
+      required: [factor, points, reason]
+      properties:
+        factor: {type: string}
+        points: {type: integer}
+        reason: {type: string}
+    InvestigationEvidence:
+      type: object
+      required: [id, type, summary, confidence, source, metadata, observed_at]
+      properties:
+        id: {type: string}
+        type: {type: string}
+        resource_id: {type: string}
+        summary: {type: string}
+        confidence: {type: number, minimum: 0, maximum: 1}
+        source: {type: string}
+        metadata: {type: object, additionalProperties: true}
+        observed_at: {type: string, format: date-time}
+    InvestigationEvidencePage:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, maxItems: 200, items: {$ref: "#/components/schemas/InvestigationEvidence"}}
+        next_cursor: {type: string}
+    Investigation:
+      type: object
+      required: [id, title, status, risk_score, confidence, first_seen, last_seen, occurrence_count, correlation_key, summary, score_breakdown, evidence_count, suppressed, supporting_evidence, recommended_actions]
+      properties:
+        id: {type: string}
+        title: {type: string}
+        status: {type: string, enum: [open, acknowledged, resolved]}
+        risk_score: {type: integer, minimum: 0, maximum: 100}
+        confidence: {type: number, minimum: 0, maximum: 1}
+        primary_asset_id: {type: string}
+        primary_asset_name: {type: string}
+        primary_destination: {type: string}
+        first_seen: {type: string, format: date-time}
+        last_seen: {type: string, format: date-time}
+        occurrence_count: {type: integer, minimum: 1}
+        correlation_key: {type: string}
+        summary: {type: string}
+        score_breakdown: {type: array, maxItems: 64, items: {$ref: "#/components/schemas/ScoreComponent"}}
+        evidence_count: {type: integer, minimum: 0}
+        suppressed: {type: boolean}
+        supporting_evidence: {type: array, maxItems: 200, items: {$ref: "#/components/schemas/InvestigationEvidence"}}
+        recommended_actions: {type: array, maxItems: 32, items: {type: string}}
+    InvestigationPage:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, maxItems: 200, items: {$ref: "#/components/schemas/Investigation"}}
+        next_cursor: {type: string}
+    TimelineEntry:
+      type: object
+      required: [id, type, title, summary, occurred_at, source, metadata]
+      properties:
+        id: {type: string}
+        type: {type: string}
+        title: {type: string}
+        summary: {type: string}
+        occurred_at: {type: string, format: date-time}
+        confidence: {type: number, minimum: 0, maximum: 1}
+        source: {type: string}
+        resource_id: {type: string}
+        metadata: {type: object, additionalProperties: true}
+    TimelinePage:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, maxItems: 200, items: {$ref: "#/components/schemas/TimelineEntry"}}
+        next_cursor: {type: string}
+    SearchResult:
+      type: object
+      required: [type, id, title, route]
+      properties:
+        type: {type: string}
+        id: {type: string}
+        title: {type: string}
+        subtitle: {type: string}
+        route: {type: string}
+        occurred_at: {type: string, format: date-time}
+    SearchResponse:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, maxItems: 200, items: {$ref: "#/components/schemas/SearchResult"}}
+    SuppressionScope:
+      type: string
+      enum: [investigation, rule, asset, destination-ip, registrable-domain, asn, ja4, asset-rule, asset-destination]
+    Suppression:
+      type: object
+      required: [id, scope, match_value, reason, actor, created_at, enabled, match_count]
+      properties:
+        id: {type: string}
+        scope: {$ref: "#/components/schemas/SuppressionScope"}
+        match_value: {type: string}
+        reason: {type: string}
+        actor: {type: string}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        enabled: {type: boolean}
+        last_matched_at: {type: string, format: date-time}
+        match_count: {type: integer, minimum: 0}
+    CreateSuppressionInput:
+      type: object
+      additionalProperties: false
+      required: [scope, match_value, reason]
+      properties:
+        scope: {$ref: "#/components/schemas/SuppressionScope"}
+        match_value: {type: string, minLength: 1, maxLength: 1024}
+        reason: {type: string, minLength: 1, maxLength: 2048}
+        expires_at: {type: string, format: date-time}
+        confirm_permanent: {type: boolean, description: Required for broad permanent suppressions}
+    SuppressionPage:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, maxItems: 200, items: {$ref: "#/components/schemas/Suppression"}}
+        next_cursor: {type: string}
+    ScheduleScanInput:
+      type: object
+      additionalProperties: false
+      required: [cidr, profile]
+      properties:
+        cidr: {type: string, minLength: 1, maxLength: 64}
+        profile: {type: string, minLength: 1, maxLength: 128}
+        sensor_id: {$ref: "#/components/schemas/SensorID"}
+    ScanRun:
+      type: object
+      required: [id, sensor_id, initiator, profile, authorized_scope, actual_targets, exclusions, scanner_backend, status, started_at, target_count, batch_count, discovered_assets, warnings, errors, effective_options]
+      properties:
+        id: {type: string}
+        sensor_id: {$ref: "#/components/schemas/SensorID"}
+        initiator: {type: string}
+        profile: {type: string, minLength: 1, maxLength: 128}
+        authorized_scope: {type: string}
+        actual_targets: {type: array, maxItems: 4096, items: {type: string}}
+        exclusions: {type: array, maxItems: 4096, items: {type: string}}
+        scanner_version: {type: string}
+        scanner_backend: {type: string}
+        status: {type: string, enum: [queued, running, completed, partial, failed, cancelled]}
+        started_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+        target_count: {type: integer, minimum: 0, maximum: 4096}
+        batch_count: {type: integer, minimum: 0, maximum: 4096}
+        discovered_assets: {type: integer, minimum: 0, maximum: 4096}
+        warnings: {type: array, maxItems: 8192, items: {type: string}}
+        errors: {type: array, maxItems: 8192, items: {type: string}}
+        effective_options: {type: object, additionalProperties: true}
+    ScanPage:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, maxItems: 200, items: {$ref: "#/components/schemas/ScanRun"}}
+        next_cursor: {type: string}
+    ScanDifference:
+      type: object
+      required: [id, type, summary, before, after, observed_at]
+      properties:
+        id: {type: string}
+        type: {type: string, enum: [new-host, missing-host, returned-host, new-port, closed-port, service-changed, version-changed, hostname-changed, os-evidence-changed, mac-vendor-changed]}
+        address: {type: string}
+        asset_id: {type: string}
+        summary: {type: string}
+        before: {type: object, additionalProperties: true}
+        after: {type: object, additionalProperties: true}
+        observed_at: {type: string, format: date-time}
+    ScanDiff:
+      type: object
+      required: [scan_id, items]
+      properties:
+        scan_id: {type: string}
+        previous_scan_id: {type: string}
+        items: {type: array, maxItems: 32768, items: {$ref: "#/components/schemas/ScanDifference"}}
+    DatasetState:
+      type: object
+      required: [name, type, source, local_path, format, version, checksum, last_error, stale, valid]
+      properties:
+        name: {type: string}
+        type: {type: string}
+        source: {type: string}
+        local_path: {type: string}
+        format: {type: string}
+        version: {type: string}
+        checksum: {type: string}
+        downloaded_at: {type: string, format: date-time}
+        imported_at: {type: string, format: date-time}
+        last_validated_at: {type: string, format: date-time}
+        last_update_attempt: {type: string, format: date-time}
+        last_error: {type: string}
+        expires_at: {type: string, format: date-time}
+        stale: {type: boolean}
+        record_count: {type: integer, minimum: 0}
+        valid: {type: boolean}
+    DatasetResponse:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, maxItems: 200, items: {$ref: "#/components/schemas/DatasetState"}}
+    PrivacyProvider:
+      type: object
+      required: [provider, category, flows, bytes, confidence, basis]
+      properties:
+        provider: {type: string}
+        category: {type: string, enum: [advertising, analytics, attribution, messaging]}
+        flows: {type: integer, minimum: 0}
+        bytes: {type: integer, minimum: 0}
+        confidence: {type: number, minimum: 0, maximum: 1}
+        basis: {type: string}
+    PrivacyAsset:
+      type: object
+      required: [asset_id, asset_name, flows, bytes]
+      properties:
+        asset_id: {type: string}
+        asset_name: {type: string}
+        flows: {type: integer, minimum: 0}
+        bytes: {type: integer, minimum: 0}
+    PrivacyTrend:
+      type: object
+      required: [timestamp, category, flows, bytes]
+      properties:
+        timestamp: {type: string, format: date-time}
+        category: {type: string}
+        flows: {type: integer, minimum: 0}
+        bytes: {type: integer, minimum: 0}
+    PrivacySummary:
+      type: object
+      required: [generated_at, providers, by_asset, trends]
+      properties:
+        generated_at: {type: string, format: date-time}
+        providers: {type: array, maxItems: 200, items: {$ref: "#/components/schemas/PrivacyProvider"}}
+        by_asset: {type: array, maxItems: 200, items: {$ref: "#/components/schemas/PrivacyAsset"}}
+        trends: {type: array, maxItems: 200, items: {$ref: "#/components/schemas/PrivacyTrend"}}
+    AuthSession:
+      type: object
+      required: [enabled, authenticated]
+      properties:
+        enabled: {type: boolean}
+        authenticated: {type: boolean}
+        actor: {type: string}
+        expires_at: {type: string, format: date-time}
+        csrf_token: {type: string}

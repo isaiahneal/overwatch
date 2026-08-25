@@ -1,0 +1,73 @@
+# Overwatch Suricata 8+ metadata-only override. Include this after the packaged
+# suricata.yaml and validate the merged configuration with `suricata -T`.
+
+app-layer:
+  protocols:
+    tls:
+      ja3-fingerprints: yes
+      ja4-fingerprints: yes
+
+# File transaction metadata is useful evidence; file bytes are never stored.
+file-store:
+  version: 2
+  enabled: no
+
+outputs:
+  - eve-log:
+      enabled: yes
+      filetype: regular
+      filename: eve-overwatch.json
+      filemode: 0640
+      threaded: false
+      buffer-size: 0
+      metadata: yes
+      pcap-file: false
+      ethernet: no
+      community-id: true
+      community-id-seed: 0
+      json:
+        compact: yes
+        preserve-order: yes
+      types:
+        - alert:
+            payload: no
+            payload-printable: no
+            payload-length: no
+            packet: no
+            tagged-packets: no
+            metadata:
+              app-layer: false
+              flow: true
+              rule:
+                metadata: true
+                raw: false
+                reference: true
+        - anomaly:
+            enabled: yes
+            types:
+              decode: yes
+              stream: yes
+              applayer: yes
+            packethdr: no
+        - flow
+        - dns:
+            enabled: yes
+            version: 3
+            requests: yes
+            responses: yes
+            formats: [detailed]
+            types: [a, aaaa, cname, mx, ns, ptr, txt, https, svcb]
+        - tls:
+            custom: [subject, issuer, serial, fingerprint, sni, version, not_before, not_after, ja3, ja3s, ja4]
+        - quic
+        - dhcp:
+            enabled: yes
+            extended: no
+        - files:
+            force-magic: no
+            force-hash: [sha256]
+        - stats:
+            totals: yes
+            threads: no
+            deltas: no
+            null-values: false

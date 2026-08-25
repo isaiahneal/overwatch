@@ -28,3 +28,25 @@ func (tokens Tokens) Authenticate(sensorID, authorization string) error {
 	}
 	return nil
 }
+
+// AuthenticateAny verifies a bearer token before the event body is decoded.
+// It returns the single sensor identity bound to that token and rejects
+// ambiguous duplicate-token configuration.
+func (tokens Tokens) AuthenticateAny(authorization string) (string, error) {
+	if !strings.HasPrefix(authorization, "Bearer ") {
+		return "", ErrUnauthorized
+	}
+	actual := Hash(strings.TrimPrefix(authorization, "Bearer "))
+	matchedSensorID := ""
+	matches := 0
+	for sensorID, expected := range tokens {
+		if len(actual) == len(expected) && subtle.ConstantTimeCompare([]byte(actual), []byte(expected)) == 1 {
+			matchedSensorID = sensorID
+			matches++
+		}
+	}
+	if matches != 1 {
+		return "", ErrUnauthorized
+	}
+	return matchedSensorID, nil
+}

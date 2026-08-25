@@ -4,6 +4,43 @@ import "time"
 
 const SchemaVersion = 1
 
+type CoverageMode string
+
+const (
+	CoverageHostLocal     CoverageMode = "host-local"
+	CoverageGateway       CoverageMode = "gateway"
+	CoverageBridge        CoverageMode = "bridge"
+	CoverageMirrorPort    CoverageMode = "mirror-port"
+	CoveragePCAPReplay    CoverageMode = "pcap-replay"
+	CoverageAdapterImport CoverageMode = "adapter-import"
+	CoverageUnknown       CoverageMode = "unknown"
+)
+
+func (mode CoverageMode) Valid() bool {
+	switch mode {
+	case CoverageHostLocal, CoverageGateway, CoverageBridge, CoverageMirrorPort, CoveragePCAPReplay, CoverageAdapterImport, CoverageUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+type SensorCapability string
+
+const (
+	CapabilityLivePacketCapture  SensorCapability = "live-packet-capture"
+	CapabilityPromiscuousCapture SensorCapability = "promiscuous-capture"
+	CapabilityPCAPReplay         SensorCapability = "pcap-replay"
+	CapabilitySuricataImport     SensorCapability = "suricata-import"
+	CapabilityZeekImport         SensorCapability = "zeek-import"
+	CapabilityHostInspection     SensorCapability = "host-inspection"
+	CapabilityARPObservation     SensorCapability = "arp-observation"
+	CapabilityDHCPObservation    SensorCapability = "dhcp-observation"
+	CapabilityDNSObservation     SensorCapability = "dns-observation"
+	CapabilityTLSSNI             SensorCapability = "tls-sni"
+	CapabilityProcessAttribution SensorCapability = "process-attribution"
+)
+
 type EventKind string
 
 const (
@@ -38,11 +75,23 @@ type Service struct {
 }
 
 type SensorHealth struct {
-	CaptureState string  `json:"capture_state"`
-	PacketRate   float64 `json:"packet_rate"`
-	PacketDrops  uint64  `json:"packet_drops"`
-	SpoolBytes   int64   `json:"spool_bytes"`
-	ClockDriftMS int64   `json:"clock_drift_ms"`
+	CaptureState            string             `json:"capture_state"`
+	CoverageMode            CoverageMode       `json:"coverage_mode"`
+	Capabilities            []SensorCapability `json:"capabilities"`
+	PacketRate              float64            `json:"packet_rate"`
+	PacketDrops             uint64             `json:"packet_drops"`
+	DecodeFailures          uint64             `json:"decode_failures"`
+	FlowTableEntries        int                `json:"flow_table_entries"`
+	FlowTableCapacity       int                `json:"flow_table_capacity"`
+	CapacityFlowFlushes     uint64             `json:"capacity_flow_flushes"`
+	EventQueueEntries       int                `json:"event_queue_entries"`
+	EventQueueCapacity      int                `json:"event_queue_capacity"`
+	SpoolBytes              int64              `json:"spool_bytes"`
+	SpoolCapacityBytes      int64              `json:"spool_capacity_bytes"`
+	SpoolRejectedEvents     uint64             `json:"spool_rejected_events"`
+	LastSuccessfulDelivery  *time.Time         `json:"last_successful_delivery,omitempty"`
+	CaptureToIngestionLagMS int64              `json:"capture_to_ingestion_lag_ms"`
+	ClockDriftMS            int64              `json:"clock_drift_ms"`
 }
 
 // HostObservation contains bounded host metadata only. Process arguments and
@@ -65,28 +114,33 @@ type HostObservation struct {
 }
 
 type Event struct {
-	SchemaVersion  int              `json:"schema_version"`
-	EventID        string           `json:"event_id"`
-	IdempotencyKey string           `json:"idempotency_key"`
-	SensorID       string           `json:"sensor_id"`
-	Kind           EventKind        `json:"kind"`
-	ObservedAt     time.Time        `json:"observed_at"`
-	Interface      string           `json:"interface,omitempty"`
-	VLAN           int              `json:"vlan,omitempty"`
-	IPVersion      int              `json:"ip_version,omitempty"`
-	Transport      string           `json:"transport,omitempty"`
-	Source         Endpoint         `json:"source"`
-	Destination    Endpoint         `json:"destination"`
-	Packets        uint64           `json:"packets,omitempty"`
-	Bytes          uint64           `json:"bytes,omitempty"`
-	TCPFlags       uint16           `json:"tcp_flags,omitempty"`
-	Direction      string           `json:"direction,omitempty"`
-	Observation    string           `json:"observation_source"`
-	Service        *Service         `json:"service,omitempty"`
-	Health         *SensorHealth    `json:"health,omitempty"`
-	Host           *HostObservation `json:"host,omitempty"`
-	Evidence       []Evidence       `json:"evidence"`
-	Metadata       map[string]any   `json:"metadata,omitempty"`
+	SchemaVersion   int              `json:"schema_version"`
+	EventID         string           `json:"event_id"`
+	IdempotencyKey  string           `json:"idempotency_key"`
+	SensorID        string           `json:"sensor_id"`
+	Kind            EventKind        `json:"kind"`
+	ObservedAt      time.Time        `json:"observed_at"`
+	Interface       string           `json:"interface,omitempty"`
+	VLAN            int              `json:"vlan,omitempty"`
+	IPVersion       int              `json:"ip_version,omitempty"`
+	Transport       string           `json:"transport,omitempty"`
+	Source          Endpoint         `json:"source"`
+	Destination     Endpoint         `json:"destination"`
+	Packets         uint64           `json:"packets,omitempty"`
+	Bytes           uint64           `json:"bytes,omitempty"`
+	TCPFlags        uint16           `json:"tcp_flags,omitempty"`
+	Direction       string           `json:"direction,omitempty"`
+	Observation     string           `json:"observation_source"`
+	CommunityID     string           `json:"community_id,omitempty"`
+	JA4             string           `json:"ja4,omitempty"`
+	Partial         bool             `json:"partial,omitempty"`
+	CaptureComplete bool             `json:"capture_complete,omitempty"`
+	FlushReason     string           `json:"flush_reason,omitempty"`
+	Service         *Service         `json:"service,omitempty"`
+	Health          *SensorHealth    `json:"health,omitempty"`
+	Host            *HostObservation `json:"host,omitempty"`
+	Evidence        []Evidence       `json:"evidence"`
+	Metadata        map[string]any   `json:"metadata,omitempty"`
 }
 
 type Asset struct {
@@ -94,6 +148,7 @@ type Asset struct {
 	DisplayName        string     `json:"display_name"`
 	UserLabel          string     `json:"user_label,omitempty"`
 	DeviceType         string     `json:"device_type"`
+	Role               string     `json:"role"`
 	ThisDevice         bool       `json:"this_device"`
 	Vendor             string     `json:"vendor,omitempty"`
 	IdentityConfidence float64    `json:"identity_confidence"`
@@ -146,6 +201,44 @@ type Flow struct {
 	Initiator         FlowEndpoint            `json:"initiator"`
 	Responder         FlowEndpoint            `json:"responder"`
 	Intelligence      []TrafficClassification `json:"intelligence"`
+	CommunityID       string                  `json:"community_id,omitempty"`
+	Partial           bool                    `json:"partial"`
+	CaptureComplete   bool                    `json:"capture_complete"`
+	FlushReason       string                  `json:"flush_reason,omitempty"`
+	Attributions      []DomainAttribution     `json:"domain_attributions"`
+	Enrichment        FlowEnrichment          `json:"enrichment"`
+}
+
+type DomainAttribution struct {
+	ID                string     `json:"id"`
+	Domain            string     `json:"domain"`
+	NormalizedDomain  string     `json:"normalized_domain"`
+	PublicSuffix      string     `json:"public_suffix,omitempty"`
+	RegistrableDomain string     `json:"registrable_domain,omitempty"`
+	Subdomain         string     `json:"subdomain,omitempty"`
+	ResolvedIP        string     `json:"resolved_ip"`
+	ClientIP          string     `json:"client_ip,omitempty"`
+	ResolutionTime    *time.Time `json:"resolution_time,omitempty"`
+	ExpiresAt         *time.Time `json:"expires_at,omitempty"`
+	FlowTime          time.Time  `json:"flow_time"`
+	Source            string     `json:"source"`
+	Confidence        float64    `json:"confidence"`
+	Basis             string     `json:"basis"`
+	Selected          bool       `json:"selected"`
+	SharedDestination bool       `json:"shared_destination"`
+}
+
+type FlowEnrichment struct {
+	ASN             uint64  `json:"asn,omitempty"`
+	ASNOrganization string  `json:"asn_organization,omitempty"`
+	NetworkPrefix   string  `json:"network_prefix,omitempty"`
+	CloudProvider   string  `json:"cloud_provider,omitempty"`
+	CloudService    string  `json:"cloud_service,omitempty"`
+	CloudRegion     string  `json:"cloud_region,omitempty"`
+	SourceDataset   string  `json:"source_dataset,omitempty"`
+	DatasetVersion  string  `json:"dataset_version,omitempty"`
+	Confidence      float64 `json:"confidence,omitempty"`
+	MatchBasis      string  `json:"match_basis,omitempty"`
 }
 
 // TrafficClassification is an evidence-backed application or policy label.
@@ -222,6 +315,7 @@ type ScanRun struct {
 	ActualTargets    []string       `json:"actual_targets"`
 	Exclusions       []string       `json:"exclusions"`
 	ScannerVersion   string         `json:"scanner_version,omitempty"`
+	ScannerBackend   string         `json:"scanner_backend"`
 	Status           string         `json:"status"`
 	StartedAt        time.Time      `json:"started_at"`
 	FinishedAt       *time.Time     `json:"finished_at,omitempty"`
@@ -269,22 +363,187 @@ type Summary struct {
 }
 
 type Sensor struct {
-	ID                         string     `json:"id"`
-	Name                       string     `json:"name"`
-	Version                    string     `json:"version"`
-	Host                       string     `json:"host"`
-	CaptureState               string     `json:"capture_state"`
-	LastHeartbeat              *time.Time `json:"last_heartbeat,omitempty"`
-	PacketRate                 float64    `json:"packet_rate"`
-	PacketDrops                uint64     `json:"packet_drops"`
-	SpoolBytes                 int64      `json:"spool_bytes"`
-	ClockDriftMS               int64      `json:"clock_drift_ms"`
-	HostMonitorState           string     `json:"host_monitor_state"`
-	LastHostScan               *time.Time `json:"last_host_scan,omitempty"`
-	HostProcessesInspected     int        `json:"host_processes_inspected"`
-	HostFilesInspected         int        `json:"host_files_inspected"`
-	HostMemoryRegionsInspected int        `json:"host_memory_regions_inspected"`
-	HostCoverage               []string   `json:"host_coverage"`
+	ID                         string             `json:"id"`
+	Name                       string             `json:"name"`
+	Version                    string             `json:"version"`
+	Host                       string             `json:"host"`
+	CaptureState               string             `json:"capture_state"`
+	LastHeartbeat              *time.Time         `json:"last_heartbeat,omitempty"`
+	PacketRate                 float64            `json:"packet_rate"`
+	PacketDrops                uint64             `json:"packet_drops"`
+	SpoolBytes                 int64              `json:"spool_bytes"`
+	ClockDriftMS               int64              `json:"clock_drift_ms"`
+	HostMonitorState           string             `json:"host_monitor_state"`
+	LastHostScan               *time.Time         `json:"last_host_scan,omitempty"`
+	HostProcessesInspected     int                `json:"host_processes_inspected"`
+	HostFilesInspected         int                `json:"host_files_inspected"`
+	HostMemoryRegionsInspected int                `json:"host_memory_regions_inspected"`
+	HostCoverage               []string           `json:"host_coverage"`
+	CoverageMode               CoverageMode       `json:"coverage_mode"`
+	Capabilities               []SensorCapability `json:"capabilities"`
+	ExpectedVisibility         []string           `json:"expected_visibility"`
+	BlindSpots                 []string           `json:"blind_spots"`
+	FlowTableEntries           int                `json:"flow_table_entries"`
+	FlowTableCapacity          int                `json:"flow_table_capacity"`
+	FlowTableUtilization       float64            `json:"flow_table_utilization"`
+	CapacityFlowFlushes        uint64             `json:"capacity_flow_flushes"`
+	DecodeFailures             uint64             `json:"decode_failures"`
+	EventQueueEntries          int                `json:"event_queue_entries"`
+	EventQueueCapacity         int                `json:"event_queue_capacity"`
+	EventQueueUtilization      float64            `json:"event_queue_utilization"`
+	SpoolCapacityBytes         int64              `json:"spool_capacity_bytes"`
+	SpoolUtilization           float64            `json:"spool_utilization"`
+	SpoolRejectedEvents        uint64             `json:"spool_rejected_events"`
+	LastSuccessfulDelivery     *time.Time         `json:"last_successful_delivery,omitempty"`
+	CaptureToIngestionLagMS    int64              `json:"capture_to_ingestion_lag_ms"`
+}
+
+type ScoreComponent struct {
+	Factor string `json:"factor"`
+	Points int    `json:"points"`
+	Reason string `json:"reason"`
+}
+
+type InvestigationEvidence struct {
+	ID         string         `json:"id"`
+	Type       string         `json:"type"`
+	ResourceID string         `json:"resource_id,omitempty"`
+	Summary    string         `json:"summary"`
+	Confidence float64        `json:"confidence"`
+	Source     string         `json:"source"`
+	Metadata   map[string]any `json:"metadata"`
+	ObservedAt time.Time      `json:"observed_at"`
+}
+
+type Investigation struct {
+	ID                 string                  `json:"id"`
+	Title              string                  `json:"title"`
+	Status             string                  `json:"status"`
+	RiskScore          int                     `json:"risk_score"`
+	Confidence         float64                 `json:"confidence"`
+	PrimaryAssetID     string                  `json:"primary_asset_id,omitempty"`
+	PrimaryAssetName   string                  `json:"primary_asset_name,omitempty"`
+	PrimaryDestination string                  `json:"primary_destination,omitempty"`
+	FirstSeen          time.Time               `json:"first_seen"`
+	LastSeen           time.Time               `json:"last_seen"`
+	OccurrenceCount    int                     `json:"occurrence_count"`
+	CorrelationKey     string                  `json:"correlation_key"`
+	Summary            string                  `json:"summary"`
+	ScoreBreakdown     []ScoreComponent        `json:"score_breakdown"`
+	EvidenceCount      int                     `json:"evidence_count"`
+	Suppressed         bool                    `json:"suppressed"`
+	SupportingEvidence []InvestigationEvidence `json:"supporting_evidence"`
+	RecommendedActions []string                `json:"recommended_actions"`
+}
+
+type TimelineEntry struct {
+	ID         string         `json:"id"`
+	Type       string         `json:"type"`
+	Title      string         `json:"title"`
+	Summary    string         `json:"summary"`
+	OccurredAt time.Time      `json:"occurred_at"`
+	Confidence *float64       `json:"confidence,omitempty"`
+	Source     string         `json:"source"`
+	ResourceID string         `json:"resource_id,omitempty"`
+	Metadata   map[string]any `json:"metadata"`
+}
+
+type SearchResult struct {
+	Type       string     `json:"type"`
+	ID         string     `json:"id"`
+	Title      string     `json:"title"`
+	Subtitle   string     `json:"subtitle,omitempty"`
+	Route      string     `json:"route"`
+	OccurredAt *time.Time `json:"occurred_at,omitempty"`
+}
+
+type Suppression struct {
+	ID            string     `json:"id"`
+	Scope         string     `json:"scope"`
+	MatchValue    string     `json:"match_value"`
+	Reason        string     `json:"reason"`
+	Actor         string     `json:"actor"`
+	CreatedAt     time.Time  `json:"created_at"`
+	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
+	Enabled       bool       `json:"enabled"`
+	LastMatchedAt *time.Time `json:"last_matched_at,omitempty"`
+	MatchCount    uint64     `json:"match_count"`
+	// ConfirmedPermanent is write-only operator intent for broad suppressions.
+	ConfirmedPermanent bool `json:"-"`
+}
+
+type ScanDifference struct {
+	ID         string         `json:"id"`
+	Type       string         `json:"type"`
+	Address    string         `json:"address,omitempty"`
+	AssetID    string         `json:"asset_id,omitempty"`
+	Summary    string         `json:"summary"`
+	Before     map[string]any `json:"before"`
+	After      map[string]any `json:"after"`
+	ObservedAt time.Time      `json:"observed_at"`
+}
+
+type ScanDiff struct {
+	ScanID         string           `json:"scan_id"`
+	PreviousScanID string           `json:"previous_scan_id,omitempty"`
+	Items          []ScanDifference `json:"items"`
+}
+
+type DatasetState struct {
+	Name              string     `json:"name"`
+	Type              string     `json:"type"`
+	Source            string     `json:"source"`
+	LocalPath         string     `json:"local_path"`
+	Format            string     `json:"format"`
+	Version           string     `json:"version,omitempty"`
+	Checksum          string     `json:"checksum,omitempty"`
+	DownloadedAt      *time.Time `json:"downloaded_at,omitempty"`
+	ImportedAt        *time.Time `json:"imported_at,omitempty"`
+	LastValidatedAt   *time.Time `json:"last_validated_at,omitempty"`
+	LastUpdateAttempt *time.Time `json:"last_update_attempt,omitempty"`
+	LastError         string     `json:"last_error,omitempty"`
+	ExpiresAt         *time.Time `json:"expires_at,omitempty"`
+	Stale             bool       `json:"stale"`
+	RecordCount       *int64     `json:"record_count,omitempty"`
+	Valid             bool       `json:"valid"`
+}
+
+type PrivacyProvider struct {
+	Provider   string  `json:"provider"`
+	Category   string  `json:"category"`
+	Flows      int     `json:"flows"`
+	Bytes      uint64  `json:"bytes"`
+	Confidence float64 `json:"confidence"`
+	Basis      string  `json:"basis"`
+}
+
+type PrivacyAsset struct {
+	AssetID   string `json:"asset_id"`
+	AssetName string `json:"asset_name"`
+	Flows     int    `json:"flows"`
+	Bytes     uint64 `json:"bytes"`
+}
+
+type PrivacyTrend struct {
+	Timestamp time.Time `json:"timestamp"`
+	Category  string    `json:"category"`
+	Flows     int       `json:"flows"`
+	Bytes     uint64    `json:"bytes"`
+}
+
+type PrivacySummary struct {
+	GeneratedAt time.Time         `json:"generated_at"`
+	Providers   []PrivacyProvider `json:"providers"`
+	ByAsset     []PrivacyAsset    `json:"by_asset"`
+	Trends      []PrivacyTrend    `json:"trends"`
+}
+
+type AuthSession struct {
+	Enabled       bool       `json:"enabled"`
+	Authenticated bool       `json:"authenticated"`
+	Actor         string     `json:"actor,omitempty"`
+	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
+	CSRFToken     string     `json:"csrf_token,omitempty"`
 }
 
 type Page[T any] struct {

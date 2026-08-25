@@ -31,7 +31,7 @@ func TestMigrationAndIdempotentVerticalSlice(t *testing.T) {
 	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
 		t.Fatal(err)
 	}
-	defer admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
+	defer func() { _, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE") }()
 	parsed, err := url.Parse(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -118,6 +118,7 @@ func TestMigrationAndIdempotentVerticalSlice(t *testing.T) {
 			concurrent.EventID = fmt.Sprintf("evt-concurrent-%d", index)
 			concurrent.IdempotencyKey = fmt.Sprintf("fixture:concurrent:%d", index)
 			concurrent.ObservedAt = observedAt.Add(time.Duration(index+1) * time.Second)
+			concurrent.Kind = contracts.EventNetworkObservation
 			concurrent.Service = nil
 			_, ingestErr := store.Ingest(ctx, concurrent)
 			errorsChannel <- ingestErr

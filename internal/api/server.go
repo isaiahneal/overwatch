@@ -6,17 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
+	pathpkg "path"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	apidocs "github.com/isaiahneal/overwatch/docs/api"
 	"github.com/isaiahneal/overwatch/internal/auth"
 	"github.com/isaiahneal/overwatch/internal/config"
 	"github.com/isaiahneal/overwatch/internal/discovery"
@@ -30,42 +31,60 @@ import (
 )
 
 type Server struct {
-	config    config.Config
-	store     storage.Store
-	scheduler *scheduler.Scheduler
-	bus       *events.Bus
-	metrics   *telemetry.Metrics
-	logger    *slog.Logger
-	mux       *http.ServeMux
-	limiter   *rateLimiter
+	config       config.Config
+	store        storage.Store
+	scheduler    *scheduler.Scheduler
+	bus          *events.Bus
+	metrics      *telemetry.Metrics
+	logger       *slog.Logger
+	mux          *http.ServeMux
+	limiter      *rateLimiter
+	loginLimiter *loginRateLimiter
+	loginSlots   chan struct{}
 }
 
 func New(cfg config.Config, store storage.Store, scanScheduler *scheduler.Scheduler, bus *events.Bus, metrics *telemetry.Metrics, logger *slog.Logger) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	server := &Server{config: cfg, store: store, scheduler: scanScheduler, bus: bus, metrics: metrics, logger: logger, mux: http.NewServeMux(), limiter: newRateLimiter(200, 100)}
+	server := &Server{config: cfg, store: store, scheduler: scanScheduler, bus: bus, metrics: metrics, logger: logger, mux: http.NewServeMux(), limiter: newRateLimiter(200, 100), loginLimiter: newLoginRateLimiter(), loginSlots: make(chan struct{}, 2)}
 	server.routes()
 	return server
 }
 
 func (server *Server) Handler() http.Handler {
-	return server.security(server.requestLog(server.mux))
+	return server.security(server.operatorAccess(server.requestLog(server.mux)))
 }
 
 func (server *Server) routes() {
 	server.mux.HandleFunc("GET /healthz", server.health)
 	server.mux.HandleFunc("GET /readyz", server.ready)
 	server.mux.HandleFunc("GET /api/v1/version", server.version)
+	server.mux.HandleFunc("GET /api/v1/auth/session", server.authSession)
+	server.mux.HandleFunc("POST /api/v1/auth/login", server.authLogin)
+	server.mux.HandleFunc("POST /api/v1/auth/logout", server.authLogout)
 	server.mux.HandleFunc("GET /api/v1/summary", server.summary)
 	server.mux.HandleFunc("GET /api/v1/assets", server.listAssets)
 	server.mux.HandleFunc("GET /api/v1/assets/{id}", server.getAsset)
+	server.mux.HandleFunc("GET /api/v1/assets/{id}/timeline", server.assetTimeline)
+	server.mux.HandleFunc("PATCH /api/v1/assets/{id}/role", server.updateAssetRole)
 	server.mux.HandleFunc("POST /api/v1/assets/{id}/merge", server.mergeAsset)
 	server.mux.HandleFunc("POST /api/v1/assets/{id}/split", server.splitAsset)
 	server.mux.HandleFunc("GET /api/v1/flows", server.listFlows)
 	server.mux.HandleFunc("GET /api/v1/alerts", server.listAlerts)
 	server.mux.HandleFunc("POST /api/v1/alerts/{id}/{action}", server.updateAlert)
 	server.mux.HandleFunc("GET /api/v1/scans", server.listScans)
+	server.mux.HandleFunc("GET /api/v1/scans/{id}/diff", server.scanDiff)
+	server.mux.HandleFunc("GET /api/v1/search", server.search)
+	server.mux.HandleFunc("GET /api/v1/investigations", server.listInvestigations)
+	server.mux.HandleFunc("GET /api/v1/investigations/{id}", server.getInvestigation)
+	server.mux.HandleFunc("GET /api/v1/investigations/{id}/evidence", server.investigationEvidence)
+	server.mux.HandleFunc("POST /api/v1/investigations/{id}/{action}", server.updateInvestigation)
+	server.mux.HandleFunc("GET /api/v1/suppressions", server.listSuppressions)
+	server.mux.HandleFunc("POST /api/v1/suppressions", server.createSuppression)
+	server.mux.HandleFunc("DELETE /api/v1/suppressions/{id}", server.deleteSuppression)
+	server.mux.HandleFunc("GET /api/v1/datasets", server.listDatasets)
+	server.mux.HandleFunc("GET /api/v1/privacy", server.privacySummary)
 	server.mux.HandleFunc("GET /api/v1/discovery/suggestions", server.discoverySuggestions)
 	server.mux.HandleFunc("GET /api/v1/sensors", server.listSensors)
 	server.mux.HandleFunc("POST /api/v1/scans", server.scheduleScan)
@@ -75,7 +94,7 @@ func (server *Server) routes() {
 	server.mux.HandleFunc("GET /api/v1/config", server.redactedConfig)
 	server.mux.HandleFunc("GET "+server.config.Telemetry.Path, server.prometheus)
 	server.mux.HandleFunc("GET /api/v1/openapi.yaml", server.openapi)
-	server.mux.Handle("GET /", server.webHandler("web/dist"))
+	server.mux.Handle("GET /", server.webHandler(consoleFileSystem()))
 }
 
 func (server *Server) health(writer http.ResponseWriter, _ *http.Request) {
@@ -106,8 +125,17 @@ func (server *Server) summary(writer http.ResponseWriter, request *http.Request)
 }
 
 func (server *Server) listAssets(writer http.ResponseWriter, request *http.Request) {
-	page, err := server.store.ListAssets(request.Context(), listOptions(request))
+	options, err := listOptions(request)
 	if err != nil {
+		writeError(writer, request, http.StatusBadRequest, "invalid_limit", err.Error())
+		return
+	}
+	page, err := server.store.ListAssets(request.Context(), options)
+	if err != nil {
+		if invalidCursorError(err) {
+			writeError(writer, request, http.StatusBadRequest, "invalid_cursor", err.Error())
+			return
+		}
 		server.internalError(writer, request, err)
 		return
 	}
@@ -130,17 +158,13 @@ func (server *Server) getAsset(writer http.ResponseWriter, request *http.Request
 func (server *Server) mergeAsset(writer http.ResponseWriter, request *http.Request) {
 	var body struct {
 		TargetID string `json:"target_id"`
-		Actor    string `json:"actor"`
 		Reason   string `json:"reason"`
 	}
 	if err := decodeJSON(writer, request, server.config.Server.RequestBodyLimitBytes, &body); err != nil {
 		writeError(writer, request, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	if body.Actor == "" {
-		body.Actor = "local-operator"
-	}
-	action, err := server.store.MergeAssets(request.Context(), request.PathValue("id"), body.TargetID, body.Actor, body.Reason)
+	action, err := server.store.MergeAssets(request.Context(), request.PathValue("id"), body.TargetID, requestActor(request), body.Reason)
 	if errors.Is(err, storage.ErrNotFound) {
 		writeError(writer, request, http.StatusNotFound, "not_found", "source or target asset not found")
 		return
@@ -155,17 +179,13 @@ func (server *Server) mergeAsset(writer http.ResponseWriter, request *http.Reque
 
 func (server *Server) splitAsset(writer http.ResponseWriter, request *http.Request) {
 	var body struct {
-		Actor  string `json:"actor"`
 		Reason string `json:"reason"`
 	}
 	if err := decodeJSON(writer, request, server.config.Server.RequestBodyLimitBytes, &body); err != nil {
 		writeError(writer, request, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	if body.Actor == "" {
-		body.Actor = "local-operator"
-	}
-	action, err := server.store.SplitAsset(request.Context(), request.PathValue("id"), body.Actor, body.Reason)
+	action, err := server.store.SplitAsset(request.Context(), request.PathValue("id"), requestActor(request), body.Reason)
 	if errors.Is(err, storage.ErrNotFound) {
 		writeError(writer, request, http.StatusNotFound, "not_found", "asset not found")
 		return
@@ -179,8 +199,17 @@ func (server *Server) splitAsset(writer http.ResponseWriter, request *http.Reque
 }
 
 func (server *Server) listFlows(writer http.ResponseWriter, request *http.Request) {
-	page, err := server.store.ListFlows(request.Context(), listOptions(request))
+	options, err := listOptions(request)
 	if err != nil {
+		writeError(writer, request, http.StatusBadRequest, "invalid_limit", err.Error())
+		return
+	}
+	page, err := server.store.ListFlows(request.Context(), options)
+	if err != nil {
+		if invalidCursorError(err) {
+			writeError(writer, request, http.StatusBadRequest, "invalid_cursor", err.Error())
+			return
+		}
 		server.internalError(writer, request, err)
 		return
 	}
@@ -197,7 +226,11 @@ func (server *Server) discoverySuggestions(writer http.ResponseWriter, request *
 }
 
 func (server *Server) listAlerts(writer http.ResponseWriter, request *http.Request) {
-	options := listOptions(request)
+	options, err := listOptions(request)
+	if err != nil {
+		writeError(writer, request, http.StatusBadRequest, "invalid_limit", err.Error())
+		return
+	}
 	options.Status = request.URL.Query().Get("status")
 	page, err := server.store.ListAlerts(request.Context(), options)
 	if err != nil {
@@ -216,17 +249,13 @@ func (server *Server) updateAlert(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	var body struct {
-		Actor  string `json:"actor"`
 		Reason string `json:"reason"`
 	}
 	if err := decodeJSON(writer, request, server.config.Server.RequestBodyLimitBytes, &body); err != nil {
 		writeError(writer, request, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	if strings.TrimSpace(body.Actor) == "" {
-		body.Actor = "local-operator"
-	}
-	alert, err := server.store.UpdateAlert(request.Context(), request.PathValue("id"), status, body.Actor, body.Reason)
+	alert, err := server.store.UpdateAlert(request.Context(), request.PathValue("id"), status, requestActor(request), body.Reason)
 	if errors.Is(err, storage.ErrNotFound) {
 		writeError(writer, request, http.StatusNotFound, "not_found", "alert not found")
 		return
@@ -240,7 +269,12 @@ func (server *Server) updateAlert(writer http.ResponseWriter, request *http.Requ
 }
 
 func (server *Server) listScans(writer http.ResponseWriter, request *http.Request) {
-	page, err := server.store.ListScans(request.Context(), listOptions(request))
+	options, err := listOptions(request)
+	if err != nil {
+		writeError(writer, request, http.StatusBadRequest, "invalid_limit", err.Error())
+		return
+	}
+	page, err := server.store.ListScans(request.Context(), options)
 	if err != nil {
 		server.internalError(writer, request, err)
 		return
@@ -270,12 +304,48 @@ func (server *Server) scheduleScan(writer http.ResponseWriter, request *http.Req
 	if body.SensorID == "" {
 		body.SensorID = server.config.Sensor.ID
 	}
-	scan, err := server.scheduler.Schedule(request.Context(), scheduler.Request{CIDR: body.CIDR, Profile: body.Profile, SensorID: body.SensorID, Initiator: "local-operator"})
+	if !config.ValidSensorID(body.SensorID) {
+		writeError(writer, request, http.StatusBadRequest, "scan_rejected", "sensor_id is invalid")
+		return
+	}
+	if body.SensorID != server.config.Sensor.ID {
+		exists, err := server.store.SensorExists(request.Context(), body.SensorID)
+		if err != nil {
+			server.internalError(writer, request, err)
+			return
+		}
+		if !exists {
+			writeError(writer, request, http.StatusBadRequest, "scan_rejected", "sensor_id must identify the configured or an enrolled sensor")
+			return
+		}
+	}
+	scan, err := server.scheduler.Schedule(request.Context(), scheduler.Request{CIDR: body.CIDR, Profile: body.Profile, SensorID: body.SensorID, Initiator: requestActor(request)})
 	if err != nil {
-		writeError(writer, request, http.StatusBadRequest, "scan_rejected", err.Error())
+		server.writeScheduleScanError(writer, request, err)
 		return
 	}
 	writeJSON(writer, http.StatusAccepted, scan)
+}
+
+func (server *Server) writeScheduleScanError(writer http.ResponseWriter, request *http.Request, err error) {
+	if errors.Is(err, scheduler.ErrQueueFull) {
+		writer.Header().Set("Retry-After", "5")
+		writeError(writer, request, http.StatusServiceUnavailable, "scan_queue_full", "scan capacity is temporarily unavailable; retry later")
+		return
+	}
+	if errors.Is(err, scheduler.ErrSchedulerClosed) {
+		writer.Header().Set("Retry-After", "5")
+		writeError(writer, request, http.StatusServiceUnavailable, "scan_unavailable", "scan scheduling is temporarily unavailable; retry later")
+		return
+	}
+	var requestError *scheduler.RequestError
+	if errors.As(err, &requestError) {
+		writeError(writer, request, http.StatusBadRequest, "scan_rejected", requestError.Error())
+		return
+	}
+	server.logger.Error("scan scheduling failed", "request_id", requestID(request), "error", err)
+	writer.Header().Set("Retry-After", "5")
+	writeError(writer, request, http.StatusServiceUnavailable, "scan_unavailable", "scan scheduling is temporarily unavailable; retry later")
 }
 
 func (server *Server) cancelScan(writer http.ResponseWriter, request *http.Request) {
@@ -290,6 +360,11 @@ func (server *Server) cancelScan(writer http.ResponseWriter, request *http.Reque
 }
 
 func (server *Server) ingest(writer http.ResponseWriter, request *http.Request) {
+	authenticatedSensorID, err := auth.Tokens(server.config.Authentication.SensorTokens).AuthenticateAny(request.Header.Get("Authorization"))
+	if err != nil {
+		writeError(writer, request, http.StatusUnauthorized, "unauthorized", "sensor authentication failed")
+		return
+	}
 	if !server.limiter.Allow() {
 		writer.Header().Set("Retry-After", "1")
 		writeError(writer, request, http.StatusTooManyRequests, "rate_limited", "ingestion rate limit exceeded")
@@ -303,18 +378,32 @@ func (server *Server) ingest(writer http.ResponseWriter, request *http.Request) 
 	var event contracts.Event
 	decoder := json.NewDecoder(strings.NewReader(string(raw)))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&event); err != nil {
-		_ = server.store.Quarantine(request.Context(), "", "", "JSON decode: "+err.Error(), raw)
+	decodeErr := decoder.Decode(&event)
+	if decodeErr == nil {
+		if trailingErr := decoder.Decode(&struct{}{}); trailingErr != io.EOF {
+			decodeErr = errors.New("request body must contain one JSON object")
+		}
+	}
+	if decodeErr != nil {
+		if quarantineErr := server.store.Quarantine(request.Context(), authenticatedSensorID, "", "JSON decode: "+decodeErr.Error(), quarantineDiagnostic(len(raw), contracts.Event{})); quarantineErr != nil {
+			server.metrics.IngestionErrors.Add(1)
+			server.internalError(writer, request, quarantineErr)
+			return
+		}
 		server.metrics.QuarantinedEvents.Add(1)
 		writeError(writer, request, http.StatusBadRequest, "invalid_event", "event JSON is invalid")
 		return
 	}
-	if err := auth.Tokens(server.config.Authentication.SensorTokens).Authenticate(event.SensorID, request.Header.Get("Authorization")); err != nil {
+	if event.SensorID != authenticatedSensorID {
 		writeError(writer, request, http.StatusUnauthorized, "unauthorized", "sensor authentication failed")
 		return
 	}
 	if err := events.Validate(event, time.Now().UTC()); err != nil {
-		_ = server.store.Quarantine(request.Context(), event.SensorID, event.EventID, err.Error(), raw)
+		if quarantineErr := server.store.Quarantine(request.Context(), authenticatedSensorID, boundedDiagnosticID(event.EventID), err.Error(), quarantineDiagnostic(len(raw), event)); quarantineErr != nil {
+			server.metrics.IngestionErrors.Add(1)
+			server.internalError(writer, request, quarantineErr)
+			return
+		}
 		server.metrics.QuarantinedEvents.Add(1)
 		writeError(writer, request, http.StatusUnprocessableEntity, "invalid_event", err.Error())
 		return
@@ -332,6 +421,26 @@ func (server *Server) ingest(writer http.ResponseWriter, request *http.Request) 
 		server.bus.Publish("observation.ingested", result)
 	}
 	writeJSON(writer, http.StatusAccepted, result)
+}
+
+func quarantineDiagnostic(bodyBytes int, event contracts.Event) []byte {
+	diagnostic := map[string]any{
+		"body_bytes":     bodyBytes,
+		"schema_version": event.SchemaVersion,
+		"kind":           event.Kind,
+	}
+	if !event.ObservedAt.IsZero() {
+		diagnostic["observed_at"] = event.ObservedAt.UTC()
+	}
+	encoded, _ := json.Marshal(diagnostic)
+	return encoded
+}
+
+func boundedDiagnosticID(value string) string {
+	if len(value) > 128 {
+		return value[:128]
+	}
+	return value
 }
 
 func (server *Server) stream(writer http.ResponseWriter, request *http.Request) {
@@ -377,40 +486,38 @@ func (server *Server) prometheus(writer http.ResponseWriter, _ *http.Request) {
 	server.metrics.WritePrometheus(writer)
 }
 
-func (server *Server) openapi(writer http.ResponseWriter, request *http.Request) {
-	data, err := os.ReadFile("docs/api/openapi.yaml")
-	if err != nil {
-		writeError(writer, request, http.StatusNotFound, "not_found", "OpenAPI document is unavailable")
-		return
-	}
+func (server *Server) openapi(writer http.ResponseWriter, _ *http.Request) {
 	writer.Header().Set("Content-Type", "application/yaml")
-	_, _ = writer.Write(data)
+	_, _ = io.WriteString(writer, apidocs.Document())
 }
 
-func (server *Server) webHandler(root string) http.Handler {
-	files := http.FileServer(http.Dir(root))
+func (server *Server) webHandler(root fs.FS) http.Handler {
+	files := http.FileServer(http.FS(root))
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		path := filepath.Clean(strings.TrimPrefix(request.URL.Path, "/"))
-		if path == ".." || strings.HasPrefix(path, ".."+string(filepath.Separator)) {
+		assetPath := pathpkg.Clean(strings.TrimPrefix(request.URL.Path, "/"))
+		if assetPath == ".." || strings.HasPrefix(assetPath, "../") || strings.Contains(assetPath, `\`) || !fs.ValidPath(assetPath) {
 			writeError(writer, request, http.StatusBadRequest, "invalid_path", "path is invalid")
 			return
 		}
-		if path == "." {
-			path = "index.html"
+		if assetPath == "." {
+			assetPath = "index.html"
 		}
-		if _, err := os.Stat(filepath.Join(root, path)); err == nil {
-			if contentType := mime.TypeByExtension(filepath.Ext(path)); contentType != "" {
+		if _, err := fs.Stat(root, assetPath); err == nil {
+			if contentType := mime.TypeByExtension(pathpkg.Ext(assetPath)); contentType != "" {
 				writer.Header().Set("Content-Type", contentType)
 			}
 			files.ServeHTTP(writer, request)
 			return
 		}
-		if _, err := os.Stat(filepath.Join(root, "index.html")); err != nil {
-			writeError(writer, request, http.StatusServiceUnavailable, "web_unavailable", "web console is not built; run the Vite development server or npm run build")
+		if _, err := fs.Stat(root, "index.html"); err != nil {
+			writeError(writer, request, http.StatusServiceUnavailable, "web_unavailable", "web console assets are unavailable")
 			return
 		}
-		request.URL.Path = "/"
-		files.ServeHTTP(writer, request)
+		fallback := request.Clone(request.Context())
+		fallbackURL := *request.URL
+		fallbackURL.Path = "/"
+		fallback.URL = &fallbackURL
+		files.ServeHTTP(writer, fallback)
 	})
 }
 
@@ -427,7 +534,7 @@ func (server *Server) security(next http.Handler) http.Handler {
 		writer.Header().Set("Referrer-Policy", "no-referrer")
 		writer.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		writer.Header().Set("Strict-Transport-Security", "max-age=31536000")
-		writer.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		writer.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		if request.Method != http.MethodGet && request.Method != http.MethodHead && request.Method != http.MethodOptions {
 			if !sameOriginMutation(request) {
 				writeError(writer, request, http.StatusForbidden, "cross_site_request", "cross-site mutations are not allowed")
@@ -453,14 +560,14 @@ func sameOriginMutation(request *http.Request) bool {
 		return true
 	}
 	parsed, err := url.Parse(origin)
-	return err == nil && parsed.Host != "" && strings.EqualFold(parsed.Host, request.Host)
+	return err == nil && parsed.Scheme == "https" && parsed.Host != "" && parsed.User == nil && parsed.Path == "" && strings.EqualFold(parsed.Host, request.Host)
 }
 
 func requiresJSON(request *http.Request) bool {
-	if request.Method != http.MethodPost || !strings.HasPrefix(request.URL.Path, "/api/v1/") {
+	if !strings.HasPrefix(request.URL.Path, "/api/v1/") || (request.Method != http.MethodPost && request.Method != http.MethodPatch && request.Method != http.MethodPut) {
 		return false
 	}
-	return request.URL.Path == "/api/v1/events" || request.URL.Path == "/api/v1/scans" || strings.HasPrefix(request.URL.Path, "/api/v1/alerts/") || strings.HasPrefix(request.URL.Path, "/api/v1/assets/")
+	return true
 }
 
 func hasJSONContentType(request *http.Request) bool {
@@ -481,9 +588,39 @@ func (server *Server) internalError(writer http.ResponseWriter, request *http.Re
 	writeError(writer, request, http.StatusInternalServerError, "internal_error", "request failed; consult logs with the request ID")
 }
 
-func listOptions(request *http.Request) storage.ListOptions {
-	limit, _ := strconv.Atoi(request.URL.Query().Get("limit"))
-	return storage.ListOptions{Limit: limit, Cursor: request.URL.Query().Get("cursor"), Query: request.URL.Query().Get("q")}
+func listOptions(request *http.Request) (storage.ListOptions, error) {
+	limit, err := queryLimit(request)
+	if err != nil {
+		return storage.ListOptions{}, err
+	}
+	return storage.ListOptions{Limit: limit, Cursor: request.URL.Query().Get("cursor"), Query: request.URL.Query().Get("q")}, nil
+}
+
+func queryLimit(request *http.Request) (int, error) {
+	values, exists := request.URL.Query()["limit"]
+	if !exists {
+		return 0, nil
+	}
+	if len(values) != 1 || values[0] == "" {
+		return 0, errors.New("limit must be one integer from 1 through 200")
+	}
+	limit, err := strconv.Atoi(values[0])
+	if err != nil || limit < 1 || limit > 200 {
+		return 0, errors.New("limit must be one integer from 1 through 200")
+	}
+	return limit, nil
+}
+
+func invalidCursorError(err error) bool {
+	if err == nil {
+		return false
+	}
+	switch err.Error() {
+	case "invalid cursor", "invalid investigation cursor", "invalid suppression cursor":
+		return true
+	default:
+		return false
+	}
 }
 
 func decodeJSON(writer http.ResponseWriter, request *http.Request, maximum int64, target any) error {

@@ -2,9 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <!-- Install the libpcap-tagged live sensor binary at this path and replace
+       en0 with a verified interface. An ordinary Mac should declare
+       sensor.coverage_mode: host-local in the referenced configuration.
+       This template deliberately does not embed OVERWATCH_SENSOR_TOKEN. -->
   <key>Label</key><string>com.overwatch.sensor</string>
   <key>ProgramArguments</key>
-  <array><string>/usr/local/bin/overwatch</string><string>--config</string><string>/usr/local/etc/overwatch.yaml</string><string>sensor</string><string>run</string><string>--interface</string><string>en0</string></array>
+  <array><string>/usr/local/bin/overwatch-sensor-live</string><string>--config</string><string>/usr/local/etc/overwatch.yaml</string><string>--interface</string><string>en0</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>StandardOutPath</key><string>/usr/local/var/log/overwatch-sensor.log</string>

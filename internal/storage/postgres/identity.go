@@ -22,7 +22,7 @@ func (s *Store) MergeAssets(ctx context.Context, sourceID, targetID, actor, reas
 	if err != nil {
 		return contracts.IdentityAction{}, fmt.Errorf("begin identity merge: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	var sourceMergedInto, targetMergedInto *string
 	if err := tx.QueryRow(ctx, `SELECT merged_into_asset_id FROM assets WHERE id=$1 FOR UPDATE`, sourceID).Scan(&sourceMergedInto); err == pgx.ErrNoRows {
 		return contracts.IdentityAction{}, storage.ErrNotFound
@@ -58,7 +58,7 @@ func (s *Store) SplitAsset(ctx context.Context, sourceID, actor, reason string) 
 	if err != nil {
 		return contracts.IdentityAction{}, fmt.Errorf("begin identity split: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	var previousTarget *string
 	if err := tx.QueryRow(ctx, `SELECT merged_into_asset_id FROM assets WHERE id=$1 FOR UPDATE`, sourceID).Scan(&previousTarget); err == pgx.ErrNoRows {
 		return contracts.IdentityAction{}, storage.ErrNotFound

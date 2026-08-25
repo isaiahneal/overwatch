@@ -36,6 +36,7 @@ import { InlineError, PageIntro } from './AssetsPage';
 
 interface FlowsPageProps {
   assetID?: string | undefined;
+  initialQuery?: string | undefined;
   onClearAssetFilter: () => void;
   onSelectAsset: (id: string) => void;
 }
@@ -43,7 +44,12 @@ interface FlowsPageProps {
 type NetworkView = 'graph' | 'list';
 type TrafficLens = 'all' | 'ad-tech' | 'messaging' | 'destination-risk';
 
-export function FlowsPage({ assetID, onClearAssetFilter, onSelectAsset }: FlowsPageProps) {
+export function FlowsPage({
+  assetID,
+  initialQuery,
+  onClearAssetFilter,
+  onSelectAsset,
+}: FlowsPageProps) {
   const flows = useQuery({ queryKey: queryKeys.flows, queryFn: api.flows });
   const [scope, setScope] = useState<NetworkScope>('all');
   const [protocols, setProtocols] = useState<Set<string>>(new Set());
@@ -51,7 +57,7 @@ export function FlowsPage({ assetID, onClearAssetFilter, onSelectAsset }: FlowsP
   const [timeWindow, setTimeWindow] = useState<TimeWindow>('24h');
   const [metric, setMetric] = useState<FlowMetric>('bytes');
   const [topN, setTopN] = useState(12);
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery ?? '');
   const [view, setView] = useState<NetworkView>('graph');
   const [trafficLens, setTrafficLens] = useState<TrafficLens>('all');
   const [pausedSnapshot, setPausedSnapshot] = useState<Flow[]>();
@@ -468,9 +474,12 @@ function ConversationList({
                   <div>
                     <span>Observed remote domains</span>
                     <strong>
-                      {[...new Set([...flow.initiator.domains, ...flow.responder.domains])].join(
-                        ', ',
-                      ) || 'No passive DNS evidence'}
+                      {[
+                        ...new Set([
+                          ...(flow.initiator.domains ?? []),
+                          ...(flow.responder.domains ?? []),
+                        ]),
+                      ].join(', ') || 'No passive DNS evidence'}
                     </strong>
                   </div>
                   <div>
@@ -549,7 +558,7 @@ function EndpointSummary({ endpoint }: { endpoint: FlowEndpoint }) {
       <span>
         <strong>{endpointLabel(endpoint)}</strong>
         <code title={endpoint.ip}>{formatEndpoint(endpoint)}</code>
-        {!endpoint.local && endpoint.domains.length === 0 && (
+        {!endpoint.local && (endpoint.domains ?? []).length === 0 && (
           <small className="domain-evidence-missing">No observed DNS</small>
         )}
         {endpoint.geo.country_watched && (

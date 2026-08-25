@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,10 +56,13 @@ func (p Profile) Validate() error {
 }
 
 type Host struct {
-	Addresses []string
-	Hostnames []string
-	Status    string
-	Services  []contracts.Service
+	Addresses    []string
+	MACAddresses []string
+	Hostnames    []string
+	Status       string
+	Vendor       string
+	OS           string
+	Services     []contracts.Service
 }
 
 type ParsedRun struct {
@@ -257,7 +262,9 @@ func ParseXML(reader io.Reader) (ParsedRun, error) {
 		return ParsedRun{}, errors.New("nmap XML contains a forbidden declaration")
 	}
 	type xmlAddress struct {
-		Address string `xml:"addr,attr"`
+		Address  string `xml:"addr,attr"`
+		AddrType string `xml:"addrtype,attr"`
+		Vendor   string `xml:"vendor,attr"`
 	}
 	type xmlHostname struct {
 		Name string `xml:"name,attr"`
@@ -284,6 +291,10 @@ func ParseXML(reader io.Reader) (ParsedRun, error) {
 		Addresses []xmlAddress  `xml:"address"`
 		Hostnames []xmlHostname `xml:"hostnames>hostname"`
 		Ports     []xmlPort     `xml:"ports>port"`
+		OSMatches []struct {
+			Name     string `xml:"name,attr"`
+			Accuracy int    `xml:"accuracy,attr"`
+		} `xml:"os>osmatch"`
 	}
 	var document struct {
 		Scanner  string    `xml:"scanner,attr"`
@@ -307,9 +318,22 @@ func ParseXML(reader io.Reader) (ParsedRun, error) {
 	}
 	for _, rawHost := range document.Hosts {
 		host := Host{Status: rawHost.Status.State}
+		vendors := []string{}
 		for _, address := range rawHost.Addresses {
 			if parsed, err := netip.ParseAddr(address.Address); err == nil {
-				host.Addresses = append(host.Addresses, parsed.String())
+				host.Addresses = appendUnique(host.Addresses, parsed.String())
+				continue
+			}
+			if strings.EqualFold(address.AddrType, "mac") {
+				parsed, err := net.ParseMAC(address.Address)
+				if err != nil || len(parsed) != 6 {
+					continue
+				}
+				host.MACAddresses = appendUnique(host.MACAddresses, strings.ToLower(parsed.String()))
+				vendor := strings.TrimSpace(strings.ToValidUTF8(address.Vendor, ""))
+				if vendor != "" && len(vendor) <= 256 {
+					vendors = appendUnique(vendors, vendor)
+				}
 			}
 		}
 		for _, hostname := range rawHost.Hostnames {
@@ -322,6 +346,22 @@ func ParseXML(reader io.Reader) (ParsedRun, error) {
 				continue
 			}
 			host.Services = append(host.Services, contracts.Service{Port: uint16(port.PortID), Protocol: port.Protocol, Name: valueOrUnknown(port.Service.Name), Product: port.Service.Product, Version: port.Service.Version, ExtraInfo: port.Service.ExtraInfo, Confidence: port.Service.Confidence})
+		}
+		bestAccuracy := -1
+		for _, match := range rawHost.OSMatches {
+			name := strings.TrimSpace(strings.ToValidUTF8(match.Name, ""))
+			if name == "" || len(name) > 512 || match.Accuracy < 0 || match.Accuracy > 100 {
+				continue
+			}
+			if match.Accuracy > bestAccuracy || (match.Accuracy == bestAccuracy && name < host.OS) {
+				host.OS = name
+				bestAccuracy = match.Accuracy
+			}
+		}
+		sort.Strings(host.MACAddresses)
+		sort.Strings(vendors)
+		if len(vendors) > 0 {
+			host.Vendor = vendors[0]
 		}
 		result.Hosts = append(result.Hosts, host)
 	}
@@ -356,15 +396,19 @@ func valueOrUnknown(value string) string {
 	return value
 }
 
+func appendUnique(values []string, value string) []string {
+	for _, existing := range values {
+		if existing == value {
+			return values
+		}
+	}
+	return append(values, value)
+}
+
 func formatTargets(targets []netip.Addr) []string {
 	formatted := make([]string, len(targets))
 	for index, target := range targets {
 		formatted[index] = target.String()
 	}
 	return formatted
-}
-
-func parsePort(value string) uint16 {
-	parsed, _ := strconv.ParseUint(value, 10, 16)
-	return uint16(parsed)
 }

@@ -1,3 +1,5 @@
+import type { components as OpenAPIComponents } from './api.generated';
+
 export interface Evidence {
   id: string;
   source: string;
@@ -20,6 +22,7 @@ export interface Asset {
   display_name: string;
   user_label?: string;
   device_type: string;
+  role: AssetRole;
   this_device: boolean;
   vendor?: string;
   identity_confidence: number;
@@ -34,72 +37,19 @@ export interface Asset {
   tags: string[];
 }
 
-export interface Flow {
-  id: string;
-  sensor_id: string;
-  protocol: string;
-  source_ip: string;
-  source_port: number;
-  destination_ip: string;
-  destination_port: number;
-  packets_forward: number;
-  packets_reverse: number;
-  bytes_forward: number;
-  bytes_reverse: number;
-  first_seen: string;
-  last_seen: string;
-  direction: string;
-  initiator_ip: string;
-  initiator_port: number;
-  responder_ip: string;
-  responder_port: number;
-  initiator_packets: number;
-  responder_packets: number;
-  initiator_bytes: number;
-  responder_bytes: number;
-  initiator_inferred: boolean;
-  initiator: FlowEndpoint;
-  responder: FlowEndpoint;
-  intelligence: TrafficClassification[];
-}
+export type AssetRole = OpenAPIComponents['schemas']['AssetRole'] | (string & {});
 
-export interface TrafficClassification {
-  category: 'advertising' | 'analytics' | 'attribution' | 'messaging' | 'destination-risk';
-  service: string;
-  provider?: string;
-  domain?: string;
-  confidence: number;
-  basis: string;
-}
+export type Flow = OpenAPIComponents['schemas']['Flow'];
 
-export interface FlowEndpoint {
-  ip: string;
-  port: number;
-  asset_id?: string;
-  name: string;
-  device_type: string;
-  vendor?: string;
-  domains: string[];
-  local: boolean;
-  this_device: boolean;
-  geo: GeoLocation;
-}
+export type DomainAttribution = OpenAPIComponents['schemas']['DomainAttribution'];
 
-export interface GeoLocation {
-  scope: 'local' | 'external' | 'special' | 'unknown';
-  city?: string;
-  region?: string;
-  country?: string;
-  country_code?: string;
-  continent_code?: string;
-  latitude?: number;
-  longitude?: number;
-  approximate: boolean;
-  source?: string;
-  database_available: boolean;
-  country_watched: boolean;
-  watchlist_reason?: string;
-}
+export type FlowEnrichment = OpenAPIComponents['schemas']['FlowEnrichment'];
+
+export type TrafficClassification = OpenAPIComponents['schemas']['TrafficClassification'];
+
+export type FlowEndpoint = OpenAPIComponents['schemas']['FlowEndpoint'];
+
+export type GeoLocation = OpenAPIComponents['schemas']['GeoLocation'];
 
 export interface NetworkSuggestion {
   interface: string;
@@ -139,44 +89,9 @@ export interface Alert {
   };
 }
 
-export interface ScanRun {
-  id: string;
-  sensor_id: string;
-  initiator: string;
-  profile: string;
-  authorized_scope: string;
-  actual_targets: string[];
-  exclusions: string[];
-  scanner_version?: string;
-  status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
-  started_at: string;
-  finished_at?: string;
-  target_count: number;
-  batch_count: number;
-  discovered_assets: number;
-  warnings: string[];
-  errors: string[];
-  effective_options: Record<string, unknown>;
-}
+export type ScanRun = OpenAPIComponents['schemas']['ScanRun'];
 
-export interface Sensor {
-  id: string;
-  name: string;
-  version: string;
-  host: string;
-  capture_state: string;
-  last_heartbeat?: string;
-  packet_rate: number;
-  packet_drops: number;
-  spool_bytes: number;
-  clock_drift_ms: number;
-  host_monitor_state: 'unknown' | 'running' | 'partial' | 'unavailable' | 'stopped';
-  last_host_scan?: string;
-  host_processes_inspected: number;
-  host_files_inspected: number;
-  host_memory_regions_inspected: number;
-  host_coverage: string[];
-}
+export type Sensor = OpenAPIComponents['schemas']['Sensor'];
 
 export interface Summary {
   active_assets: number;
@@ -206,6 +121,63 @@ export interface PublicConfig {
   threat_intelligence?: { watched_country_codes: string[] };
 }
 
+export type AuthSession = OpenAPIComponents['schemas']['AuthSession'];
+
+export type InvestigationEvidence = OpenAPIComponents['schemas']['InvestigationEvidence'] & {
+  title?: string;
+  occurred_at?: string;
+};
+
+export type Investigation = OpenAPIComponents['schemas']['Investigation'];
+
+export type SearchResult = OpenAPIComponents['schemas']['SearchResult'];
+
+export type TimelineEntry = OpenAPIComponents['schemas']['TimelineEntry'];
+
+export type Suppression = OpenAPIComponents['schemas']['Suppression'];
+
+export type CreateSuppressionInput = OpenAPIComponents['schemas']['CreateSuppressionInput'];
+
+export type ScanDiffItem = OpenAPIComponents['schemas']['ScanDifference'];
+
+export type ScanDiff = OpenAPIComponents['schemas']['ScanDiff'];
+
+export type PrivacyProvider = OpenAPIComponents['schemas']['PrivacyProvider'] & {
+  name?: string;
+  flow_count?: number;
+  count?: number;
+  first_seen?: string;
+  last_seen?: string;
+};
+
+export type PrivacyAssetSummary = OpenAPIComponents['schemas']['PrivacyAsset'] & {
+  provider?: string;
+  category?: string;
+  flow_count?: number;
+  count?: number;
+};
+
+export type PrivacyTrend = OpenAPIComponents['schemas']['PrivacyTrend'] & {
+  period?: string;
+  provider?: string;
+  count?: number;
+  flow_count?: number;
+};
+
+export type PrivacySummary = Omit<
+  OpenAPIComponents['schemas']['PrivacySummary'],
+  'providers' | 'by_asset' | 'trends'
+> & {
+  providers: PrivacyProvider[];
+  by_asset: PrivacyAssetSummary[];
+  trends: PrivacyTrend[];
+};
+
+export type DatasetState = OpenAPIComponents['schemas']['DatasetState'] & {
+  status?: string;
+  last_successful_validation?: string;
+};
+
 interface APIErrorBody {
   error?: { code?: string; message?: string; request_id?: string };
 }
@@ -220,10 +192,31 @@ export class APIError extends Error {
   }
 }
 
+let csrfToken: string | undefined;
+
+export function setCSRFToken(value?: string): void {
+  csrfToken = value;
+}
+
+function isMutation(method?: string): boolean {
+  const normalized = (method ?? 'GET').toUpperCase();
+  return !['GET', 'HEAD', 'OPTIONS'].includes(normalized);
+}
+
+function notifyUnauthorized(): void {
+  window.dispatchEvent(new Event('overwatch:unauthorized'));
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (init?.body !== undefined && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (isMutation(init?.method) && csrfToken) headers.set('X-CSRF-Token', csrfToken);
   const response = await fetch(path, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...init?.headers },
+    credentials: 'same-origin',
+    headers,
   });
   if (!response.ok) {
     let body: APIErrorBody = {};
@@ -232,16 +225,36 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       // A structured fallback below still includes the HTTP status.
     }
-    throw new APIError(
+    const error = new APIError(
       body.error?.message ?? `Request failed with HTTP ${String(response.status)}`,
       response.status,
       body.error?.request_id,
     );
+    if (response.status === 401 && path !== '/api/v1/auth/login') notifyUnauthorized();
+    throw error;
   }
+  if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
 
+function queryString(values: Record<string, string | number | undefined>): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(values)) {
+    if (value !== undefined && String(value) !== '') params.set(key, String(value));
+  }
+  const query = params.toString();
+  return query ? `?${query}` : '';
+}
+
 export const api = {
+  session: (signal?: AbortSignal) =>
+    request<AuthSession>('/api/v1/auth/session', signal ? { signal } : undefined),
+  login: (password: string) =>
+    request<AuthSession>('/api/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+  logout: () => request<void>('/api/v1/auth/logout', { method: 'POST', body: '{}' }),
   summary: () => request<Summary>('/api/v1/summary'),
   assets: (query = '') =>
     request<Page<Asset>>(`/api/v1/assets?limit=100&q=${encodeURIComponent(query)}`),
@@ -249,14 +262,71 @@ export const api = {
   flows: () => request<Page<Flow>>('/api/v1/flows?limit=100'),
   discoverySuggestions: () =>
     request<{ items: NetworkSuggestion[] }>('/api/v1/discovery/suggestions'),
-  alerts: () => request<Page<Alert>>('/api/v1/alerts?limit=100'),
+  alerts: (status = '') =>
+    request<Page<Alert>>(
+      `/api/v1/alerts${queryString({ limit: 100, status: status || undefined })}`,
+    ),
   scans: () => request<Page<ScanRun>>('/api/v1/scans?limit=100'),
   sensors: () => request<{ items: Sensor[] }>('/api/v1/sensors'),
   config: () => request<PublicConfig>('/api/v1/config'),
+  investigations: (status = 'open') =>
+    request<Page<Investigation>>(
+      `/api/v1/investigations${queryString({ limit: 100, status: status === 'all' ? undefined : status })}`,
+    ),
+  investigation: (id: string) =>
+    request<Investigation>(`/api/v1/investigations/${encodeURIComponent(id)}`),
+  investigationEvidence: (id: string, cursor?: string, signal?: AbortSignal) =>
+    request<Page<InvestigationEvidence>>(
+      `/api/v1/investigations/${encodeURIComponent(id)}/evidence${queryString({ limit: 100, cursor })}`,
+      signal ? { signal } : undefined,
+    ),
+  updateInvestigation: (id: string, action: 'acknowledge' | 'resolve' | 'reopen') =>
+    request<Investigation>(
+      `/api/v1/investigations/${encodeURIComponent(id)}/${encodeURIComponent(action)}`,
+      { method: 'POST', body: '{}' },
+    ),
+  search: (query: string, limit = 20, signal?: AbortSignal) =>
+    request<{ items: SearchResult[] }>(
+      `/api/v1/search${queryString({ q: query, limit: Math.min(Math.max(limit, 1), 50) })}`,
+      signal ? { signal } : undefined,
+    ),
+  assetTimeline: (
+    id: string,
+    options: {
+      limit?: number;
+      cursor?: string | undefined;
+      from?: string | undefined;
+      to?: string | undefined;
+    } = {},
+  ) =>
+    request<Page<TimelineEntry>>(
+      `/api/v1/assets/${encodeURIComponent(id)}/timeline${queryString({
+        limit: options.limit ?? 25,
+        cursor: options.cursor,
+        from: options.from,
+        to: options.to,
+      })}`,
+    ),
+  updateAssetRole: (id: string, role: AssetRole, reason: string) =>
+    request<Asset>(`/api/v1/assets/${encodeURIComponent(id)}/role`, {
+      method: 'PATCH',
+      body: JSON.stringify({ role, reason }),
+    }),
+  suppressions: () => request<Page<Suppression>>('/api/v1/suppressions?limit=100'),
+  createSuppression: (input: CreateSuppressionInput) =>
+    request<Suppression>('/api/v1/suppressions', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  deleteSuppression: (id: string) =>
+    request<void>(`/api/v1/suppressions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  scanDiff: (id: string) => request<ScanDiff>(`/api/v1/scans/${encodeURIComponent(id)}/diff`),
+  privacy: () => request<PrivacySummary>('/api/v1/privacy'),
+  datasets: () => request<{ items: DatasetState[] }>('/api/v1/datasets'),
   updateAlert: (id: string, action: 'acknowledge' | 'resolve' | 'suppress' | 'reopen') =>
     request<Alert>(`/api/v1/alerts/${encodeURIComponent(id)}/${action}`, {
       method: 'POST',
-      body: JSON.stringify({ actor: 'local-operator', reason: 'Updated in web console' }),
+      body: JSON.stringify({ reason: 'Updated in web console' }),
     }),
   scheduleScan: (cidr: string, profile: string) =>
     request<ScanRun>('/api/v1/scans', {

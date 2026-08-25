@@ -66,6 +66,7 @@ func (client Client) SendWithRetry(ctx context.Context, event contracts.Event, m
 			break
 		}
 		maximum := min(10*time.Second, time.Duration(1<<attempt)*250*time.Millisecond)
+		// #nosec G404 -- retry jitter is operational scheduling, not a security token.
 		delay := time.Duration(rand.Int64N(maximum.Nanoseconds() + 1))
 		timer := time.NewTimer(delay)
 		select {

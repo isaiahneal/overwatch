@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,17 @@ func TestParseXML(t *testing.T) {
 	}
 	if len(run.Hosts) != 1 || len(run.Hosts[0].Services) != 1 || run.Hosts[0].Services[0].Port != 22 || len(run.Warnings) != 1 {
 		t.Fatalf("unexpected parse: %+v", run)
+	}
+}
+
+func TestParseXMLRetainsMACVendorAndBestOSEvidence(t *testing.T) {
+	input := `<?xml version="1.0"?><nmaprun scanner="nmap" version="7.99"><host><status state="up"/><address addr="192.168.1.10" addrtype="ipv4"/><address addr="AA:BB:CC:DD:EE:FF" addrtype="mac" vendor="Example Devices"/><os><osmatch name="Less likely OS" accuracy="85"/><osmatch name="Home Server OS" accuracy="98"/></os></host></nmaprun>`
+	run, err := ParseXML(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(run.Hosts) != 1 || !reflect.DeepEqual(run.Hosts[0].MACAddresses, []string{"aa:bb:cc:dd:ee:ff"}) || run.Hosts[0].Vendor != "Example Devices" || run.Hosts[0].OS != "Home Server OS" {
+		t.Fatalf("link-layer or OS evidence was lost: %+v", run.Hosts)
 	}
 }
 
@@ -127,5 +139,10 @@ func TestRunnerRejectsPublicTargetBeforeExecution(t *testing.T) {
 
 func FuzzParseXML(f *testing.F) {
 	f.Add(fixtureXML)
-	f.Fuzz(func(t *testing.T, input string) { _, _ = ParseXML(strings.NewReader(input)) })
+	f.Fuzz(func(t *testing.T, input string) {
+		if len(input) > 1<<20 {
+			return
+		}
+		_, _ = ParseXML(strings.NewReader(input))
+	})
 }

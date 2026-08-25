@@ -1,6 +1,6 @@
 # Overwatch
 
-**Version 1.1.0 — Operational Clarity**
+**Version 1.2.0 — Home-Lab Intelligence Pass**
 
 Overwatch is a local-first network detection, asset-intelligence, and
 observability platform for networks you own or are explicitly authorized to
@@ -8,9 +8,10 @@ monitor. It resolves devices and remote domains from evidence, aggregates
 communication flows, watches bounded host metadata, tracks changes, performs
 bounded active discovery, and explains why each signal fired.
 
-Overwatch remains a foundational release, not a production-readiness claim.
-Remote sensor mTLS, native Linux AF_PACKET, high-volume table partitioning, and
-broader hardware capture acceptance remain explicit follow-up work.
+Overwatch is intentionally a single-operator home-lab system, not an enterprise
+SIEM or an internet-facing service. Remote sensor mTLS, native Linux AF_PACKET,
+high-volume table partitioning, and broader hardware capture acceptance remain
+explicit follow-up work.
 
 ## What it answers
 
@@ -18,11 +19,16 @@ broader hardware capture acceptance remain explicit follow-up work.
 - What is communicating, in which direction, and how much?
 - Which observed domain maps to a remote IP, and what evidence made that link?
 - Which outbound destinations match the locally configured country watchlist?
-- How much observed traffic maps to ad delivery, measurement/attribution, or messaging infrastructure?
-- Has the same one-way advertising-identifier fingerprint appeared across distinct device identities?
+- How much observed traffic maps to ad delivery, measurement/attribution, or
+  messaging infrastructure?
+- Has the same one-way advertising-identifier fingerprint appeared across
+  distinct device identities?
 - Do callback cadence, DNS shape, process privilege, persistence files, or
   executable memory mappings deserve investigation?
 - Which services and identities changed?
+- Which weak signals belong to one investigation, and how was its risk score
+  calculated?
+- What changed between comparable discovery scans?
 - Which changes are operationally interesting and why?
 - What should the operator verify next?
 
@@ -39,16 +45,17 @@ flowchart LR
     H[Bounded host metadata] --> S
     S --> I[Identity and flow engine]
     I --> D[Explainable detections]
-    D --> PG[(PostgreSQL 18)]
+    D --> C[Correlated investigations]
+    C --> PG[(PostgreSQL 18)]
     PG --> API[REST v1 and SSE]
     API --> UI[React console]
     API --> CLI[Go CLI]
-    A[Authorized discovery] -->|replaceable backend| N[Bounded Nmap enrichment]
-N --> S
+    A[Authorized discovery] -->|replaceable backend| N[Bounded discovery]
+    N --> S
 ```
 
 The console preserves the observed initiator/responder direction for every
-conversation, maps passive DNS evidence onto public endpoints, resolves local
+conversation, maps client-scoped DNS evidence onto public endpoints, resolves local
 device classes into recognizable icons, and uses
 an optional local MaxMind-compatible city database for approximate public-IP
 geography. It classifies narrow ad-tech and messaging infrastructure matches
@@ -71,17 +78,25 @@ export PGPASSWORD
 make db-up
 make migrate
 make build
+./bin/overwatch auth set-password
+export OVERWATCH_OPERATOR_AUTH_ENABLED=1
 ./bin/overwatch server run
 ```
 
-Open [https://127.0.0.1:7842](https://127.0.0.1:7842) on the host, or open
-`https://<host-LAN-IP>:7842` from a phone or tablet on the same trusted network.
-The server listens on all IPv4 interfaces and generates a persistent local HTTPS
-certificate on first start. Browsers that do not trust that certificate will
-show a warning until you trust it or replace it with a certificate issued by a
-CA your devices already trust. A fresh operational database is intentionally
-empty. Configure a matching sensor token, start the host or packet sensor, and
-the console will populate only from observed evidence.
+Open [https://127.0.0.1:7842](https://127.0.0.1:7842) on the host. Loopback is
+the default; the quick start enables the login on that loopback origin. For
+trusted-LAN access, first initialize the operator password,
+then set `authentication.operator_enabled: true`, bind an explicit LAN address,
+and set the matching HTTPS `public_base_url`. Configuration validation and
+server startup reject an unauthenticated non-loopback deployment. The server
+generates a persistent local certificate on first start; trust only its public
+certificate or replace the pair with one issued by a CA your devices trust.
+
+A fresh operational database is intentionally empty. Configure a matching
+sensor token, declare the sensor's actual placement with `coverage_mode`, and
+start the host or packet sensor. The console populates only from observed
+evidence and presents expected visibility and blind spots separately from
+sensor health.
 
 ## Core commands
 
@@ -105,12 +120,29 @@ overwatch flows list
 overwatch alerts list
 overwatch export assets
 overwatch retention run --dry-run
+overwatch auth status
+overwatch auth set-password
+overwatch auth revoke-sessions
+overwatch dataset list
+overwatch dataset status asn
+overwatch dataset import oui /path/to/oui.csv
+overwatch dataset update --all
+overwatch investigation list
+overwatch investigation show <id>
+overwatch investigation acknowledge <id>
+overwatch asset role set <id> printer --reason "Verified device role"
+overwatch asset timeline <id>
+overwatch scan diff <id>
+overwatch suppressions list
 overwatch completion zsh
 ```
 
 Global flags (`--config`, `--json`) precede the command. The CLI uses stable
 exit codes: 0 success, 2 usage/configuration, 3 unavailable, 4 not found, and 5
-unauthorized.
+unauthorized. Dataset update requires a configured credential-free HTTPS source;
+use `dataset import` for licensed/authenticated downloads. With operator auth
+enabled, REST-backed CLI commands need an existing session/CSRF environment;
+see [API authentication](docs/api/README.md).
 
 ## Why PostgreSQL 18
 
@@ -121,11 +153,30 @@ release. Compose pins the exact PostgreSQL 18.6 Alpine image digest and uses the
 PostgreSQL 18 volume layout. The schema uses explicit SQL, foreign keys, checks,
 indexes, idempotency keys, and auditable migrations—no runtime `create_all()`.
 
+## Coverage is a placement claim
+
+Every sensor records one explicit placement: `host-local`, `gateway`, `bridge`,
+`mirror-port`, `pcap-replay`, `adapter-import`, or `unknown`. Capabilities such
+as live capture, PCAP replay, Suricata import, DNS observation, TLS SNI, and host
+inspection are reported separately. Promiscuous mode never upgrades a
+`host-local` sensor into whole-LAN coverage.
+
+A host-local macOS capture generally sees traffic to and from that Mac plus
+relevant broadcast/multicast traffic. It does not reliably see unicast traffic
+between other LAN devices or those devices' internet traffic. Overview,
+Sensors, `sensor status`, and `doctor` surface these limitations explicitly.
+
+The ordinary sensor binary is replay-only. The live macOS build is a distinct
+libpcap build path; see [Installation](docs/operations/installation.md).
+
 ## Discovery backend choice
 
-Overwatch is not coupled to Nmap. `scanner.Backend` is the internal boundary;
-Nmap is the current service/version enrichment implementation because its XML
-output and conservative probe controls are mature. The sensor already performs
+Overwatch is not coupled to Nmap. `scanner.Backend` is the internal boundary.
+For an eligible `fast` scan of one directly attached IPv4 network, Overwatch
+prefers an installed `arp-scan` and records its effective backend/version.
+Routed, IPv6, service-detection, routine, and thorough work uses Nmap. Missing or
+inapplicable `arp-scan` falls back to Nmap; an unexpected execution failure is
+reported rather than hidden. The sensor also performs
 passive ARP, IPv6 Neighbor Discovery, DHCP, DNS, mDNS, SSDP, TCP, and UDP/QUIC-
 shaped metadata normalization, while Zeek and Suricata adapters provide deeper
 telemetry paths. High-rate attack-surface scanners are deliberately not the
@@ -136,9 +187,32 @@ execution. Targets are passed as an argument vector, grouped into bounded
 batches, protected by deadlines, and cancelled by killing the process group.
 There is no arbitrary Nmap argument or NSE passthrough.
 
-The console detects attached private IPv4 networks and offers a bounded `/24`
-as the one-click fast-discovery scope. The scanner remains replaceable; Nmap is
-an implementation behind the backend interface, not the product data model.
+Comparable scan results are normalized and diffed as new, missing, or returned
+hosts; new or closed ports; service/version/hostname/OS changes; and MAC/vendor
+evidence changes. Raw normalized scan findings remain intact.
+
+## Local enrichment and attribution
+
+Overwatch manages four bounded, local intelligence datasets: a
+MaxMind-compatible ASN MMDB, an IEEE-compatible OUI registry, the Public Suffix
+List, and a normalized cloud-range file containing AWS, Azure, Google Cloud,
+and Cloudflare prefixes. `dataset import` stages, size-checks, validates,
+checksums, load-tests, and atomically replaces a file; a failed attempt records
+the error and retains the last known valid copy. `dataset update` accepts only
+credential-free HTTPS sources and never runs at server startup. Runtime
+matching does not make per-flow hosted lookups.
+
+ASN, cloud, vendor, and geography matches are context—not benign/malicious
+verdicts or asset identity. Registrable domains are derived with Public Suffix
+List semantics rather than a last-two-label shortcut. In v1.2 that runtime list
+comes from the pinned `x/net/publicsuffix` module; the separately managed PSL
+file is validated/registered but not hot-loaded.
+
+Domain attribution is evidence-scoped. Exact TLS or QUIC names outrank
+client-scoped DNS answers that are still within TTL; expired, cross-client, or
+historical shared-IP relationships are not silently promoted into facts.
+Attribution may remain absent or ambiguous when encrypted DNS, ECH, incomplete
+capture, or shared infrastructure removes the necessary evidence.
 
 ## Approximate endpoint geography
 
@@ -156,7 +230,23 @@ Venezuela rule. Edit or empty this list for your own jurisdiction and risk
 model. A match is a review signal, never a maliciousness verdict. See
 [15 CFR 791.4](https://www.ecfr.gov/current/title-15/subtitle-B/chapter-VII/subchapter-E/part-791/subpart-A/section-791.4).
 
-## Application and privacy intelligence
+## Investigations and privacy intelligence
+
+Deterministic detections feed bounded investigations keyed by evidence such as
+asset, destination, rule family, Community ID, or JA4 and a time window. The
+displayed 0–100 score has a persisted additive breakdown; it is an operator
+priority, never a probability. Community ID is a cross-source correlation
+value, not a database identity. JA4 is evidence supplied by Suricata TLS/QUIC,
+not proof of an application.
+
+Scoped suppressions can match an investigation, rule, asset, destination IP,
+registrable domain, ASN, JA4, asset/rule pair, or asset/destination pair. They
+are audited, may expire, and reduce matched investigation priority without
+deleting original evidence. Watched-country evidence is informational policy
+context by default and becomes more useful only beside stronger facts.
+
+Privacy classifications have a dedicated console surface rather than being
+presented as security incidents by default.
 
 The packet sensor extracts a complete TLS ClientHello SNI when it appears in a
 single captured TCP segment, then discards the record bytes. Passive DNS,
@@ -178,14 +268,14 @@ rejected at both validation and storage boundaries.
 | Path | macOS | Linux | Evidence in this alpha |
 |---|---:|---:|---|
 | PCAP replay | Yes | Yes | Parser, ingestion, and browser E2E tested |
-| Zeek/Suricata JSON import | Yes | Yes | Fixture and fuzz tested |
+| Zeek/Suricata JSON import | Yes | Yes | Suricata alert, flow, DNS, TLS, QUIC, anomaly, stats, DHCP, and metadata-only fileinfo; fixture/fuzz tested |
 | Passive IP/domain attribution | Yes | Yes | DNS answers, complete single-segment TLS SNI, and endpoint evidence; optional domain redaction |
 | Ad-tech/messaging classification | Yes | Yes | Narrow domain and infrastructure matches with confidence/basis; no payload inspection |
 | Advertising-ID movement | Adapter-assisted | Adapter-assisted | One-way fingerprints only; raw identifiers are rejected |
 | Host process/file monitoring | Yes | Yes | Bounded metadata and hash-only inspection; no arguments or file contents |
 | Executable memory mapping | Bounded sample | `/proc` maps | Platform-specific, partial coverage is explicit |
-| Live libpcap capture | Build tag | Build tag | Real macOS `en0` path accepted locally; other hosts remain environment-specific |
-| Native AF_PACKET/eBPF | No | Deferred | Alpha.2 target |
+| Live libpcap capture | Build tag | Build tag | Compiled separately; permissions, interface access, and actual visibility remain environment-specific |
+| Native AF_PACKET/eBPF | No | Deferred | Not implemented in 1.2 |
 | Local control plane | Yes | Yes | Tested on macOS; CI matrix defined |
 | Remote mTLS sensor | Deferred | Deferred | Protobuf contract exists; JSON bearer transport is local-alpha only |
 
@@ -200,7 +290,17 @@ make e2e
 make benchmark
 make security
 make build
+make build-sensor-replay
+make build-sensor-live
+make generated-check
+make container-build
 ```
+
+`make release-check` composes the complete local release gate, including
+PostgreSQL integration, browser E2E/accessibility, dependency checks,
+benchmarks, the macOS libpcap build, and both container targets. A successful
+live build proves compilation/linking only; it does not prove packet-capture
+permission or interface visibility.
 
 Tests require neither root nor a live network. `make integration` uses the local
 PostgreSQL container. The E2E suite resets and seeds a dedicated
@@ -216,25 +316,33 @@ drawer, and fails on uncaught console errors.
 - [Threat model](docs/security/threat-model.md)
 - [Privacy and retention](docs/security/privacy.md)
 - [Installation](docs/operations/installation.md)
+- [Intelligence operator guide](docs/operations/intelligence.md)
 - [Development and tests](docs/operations/development.md)
 - [Upgrade guide](docs/operations/upgrade.md)
 - [Troubleshooting](docs/operations/troubleshooting.md)
 - [Known limitations](docs/operations/known-limitations.md)
+- [1.2.0 release notes](docs/releases/1.2.0.md)
+- [Suricata deployment profile](deploy/suricata/README.md)
 - [Legacy migration ledger](docs/rebuild/legacy-migration.md)
 - [Baseline](docs/rebuild/baseline.md)
 - [Changelog](CHANGELOG.md)
 
 ## Security boundary
 
-The server binds to `0.0.0.0:7842` by default so the console is available to
-trusted devices on the same network. HTTPS is mandatory and the local CLI trusts
-the configured certificate, but this release does not have operator login: do
-not port-forward it, attach it to a public ingress, or use it on an untrusted
-network. Sensor tokens are represented as SHA-256 hashes in config; plaintext
-arrives only through the sensor process environment. Browser mutations require
-JSON and reject cross-site origins/fetch metadata. The API uses a strict CSP,
-bounded bodies, structured errors, request IDs, rate limits, parameterized SQL,
-and output encoding through React/JSON serializers.
+The server binds to `127.0.0.1:7842` by default. A deliberate non-loopback bind
+requires operator authentication to be enabled and initialized. The single
+operator password is stored as an Argon2id encoded hash. Browser login creates
+a bounded, expiring opaque session; only token hashes are stored. The session
+cookie is `Secure`, `HttpOnly`, path `/`, and `SameSite=Strict`; state-changing
+browser requests also require a CSRF token and same-origin checks. Logout,
+password changes, and revoke-all are audited. Sensor bearer tokens remain a
+separate ingestion credential.
+
+Health endpoints disclose only minimal state. The console, REST API, SSE,
+metrics, OpenAPI, configuration, and mutation routes require the operator
+session when authentication is enabled. Do not port-forward Overwatch, attach
+it to public ingress, or treat single-operator authentication as public-internet
+hardening.
 
 Only scan networks you own or are explicitly authorized to assess.
 
@@ -244,8 +352,10 @@ Maxine is the console's hardware and host-intelligence voice. Her deterministic
 reads correlate uncommon egress ports, callback periodicity, destination fan-out,
 encoded-looking DNS, DNS failures, configured watched-country matches,
 privacy-preserving advertising-identifier movement, unusual executable
-locations, persistence changes, privilege mismatches, and executable memory mappings. These are
-hypotheses with confidence and competing explanations—not malware verdicts or
+locations, persistence changes, privilege mismatches, executable memory
+mappings, deterministic baseline novelty, infrastructure identity change,
+Suricata evidence, and JA4 context. These are hypotheses with confidence,
+score breakdowns, and competing explanations—not malware verdicts or
 threat-actor attribution. Nation-state-minded coverage means looking for quiet
 tradecraft as well as commodity indicators; it does not mean naming an actor
 from a port, filename, or timing pattern.

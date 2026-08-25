@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronRight, CircleAlert, Eye, Sparkles } from 'lucide-react';
 import { api, relativeTime, type Alert } from '../lib/api';
@@ -6,7 +7,11 @@ import { InlineError, PageIntro } from './AssetsPage';
 
 export function AlertsPage() {
   const queryClient = useQueryClient();
-  const alerts = useQuery({ queryKey: queryKeys.alerts, queryFn: api.alerts });
+  const [status, setStatus] = useState('open');
+  const alerts = useQuery({
+    queryKey: queryKeys.alertList(status),
+    queryFn: () => api.alerts(status === 'all' ? '' : status),
+  });
   const update = useMutation({
     mutationFn: ({ id, action }: { id: string; action: 'acknowledge' | 'resolve' | 'suppress' }) =>
       api.updateAlert(id, action),
@@ -23,10 +28,17 @@ export function AlertsPage() {
       <section className="alerts-layout">
         <div className="panel alert-list-panel">
           <div className="filter-rail">
-            <span className="active">Open</span>
-            <span>Acknowledged</span>
-            <span>Resolved</span>
-            <span>Suppressed</span>
+            {['open', 'acknowledged', 'resolved', 'suppressed', 'all'].map((value) => (
+              <button
+                type="button"
+                key={value}
+                className={status === value ? 'active' : ''}
+                aria-pressed={status === value}
+                onClick={() => setStatus(value)}
+              >
+                {value.charAt(0).toUpperCase() + value.slice(1)}
+              </button>
+            ))}
           </div>
           {(alerts.data?.items ?? []).map((alert) => (
             <AlertCard
@@ -36,6 +48,16 @@ export function AlertsPage() {
               pending={update.isPending}
             />
           ))}
+          {!alerts.isLoading && !alerts.isError && (alerts.data?.items.length ?? 0) === 0 && (
+            <div className="empty-visual">
+              <Check aria-hidden="true" />
+              <strong>No {status === 'all' ? '' : status} signals</strong>
+              <span>
+                Signals remain supporting evidence; correlated operator work is prioritized in
+                Investigations.
+              </span>
+            </div>
+          )}
         </div>
         <aside className="panel detection-principles">
           <span className="principle-icon">

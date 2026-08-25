@@ -179,7 +179,30 @@ func Decode(data []byte, observedAt time.Time, options DecodeOptions) (contracts
 		event.Metadata["discovery_protocol"] = "dhcp"
 		event.Metadata["dhcp_transaction_id"] = dhcp.Xid
 		if len(dhcp.ClientHWAddr) > 0 {
-			event.Source.MAC = dhcp.ClientHWAddr.String()
+			event.Metadata["dhcp_client_mac"] = strings.ToLower(dhcp.ClientHWAddr.String())
+		}
+		if address := dhcp.YourClientIP.String(); address != "<nil>" && net.ParseIP(address) != nil && address != "0.0.0.0" {
+			event.Metadata["dhcp_assigned_ip"] = address
+		}
+		for _, option := range dhcp.Options {
+			switch option.Type {
+			case layers.DHCPOptMessageType:
+				if len(option.Data) == 1 {
+					event.Metadata["dhcp_type"] = strings.ToLower(layers.DHCPMsgType(option.Data[0]).String())
+				}
+			case layers.DHCPOptServerID:
+				if len(option.Data) == net.IPv4len {
+					event.Metadata["dhcp_server_ip"] = net.IP(option.Data).String()
+				}
+			case layers.DHCPOptDNS:
+				servers := make([]string, 0, len(option.Data)/net.IPv4len)
+				for offset := 0; offset+net.IPv4len <= len(option.Data) && len(servers) < 8; offset += net.IPv4len {
+					servers = append(servers, net.IP(option.Data[offset:offset+net.IPv4len]).String())
+				}
+				if len(servers) > 0 {
+					event.Metadata["dhcp_dns_servers"] = servers
+				}
+			}
 		}
 	}
 	if solicitation := packet.Layer(layers.LayerTypeICMPv6NeighborSolicitation); solicitation != nil {
@@ -189,6 +212,13 @@ func Decode(data []byte, observedAt time.Time, options DecodeOptions) (contracts
 	if advertisement := packet.Layer(layers.LayerTypeICMPv6NeighborAdvertisement); advertisement != nil {
 		event.Metadata["discovery_protocol"] = "ipv6_neighbor_advertisement"
 		event.Metadata["nd_target"] = advertisement.(*layers.ICMPv6NeighborAdvertisement).TargetAddress.String()
+	}
+	if advertisement := packet.Layer(layers.LayerTypeICMPv6RouterAdvertisement); advertisement != nil {
+		router := advertisement.(*layers.ICMPv6RouterAdvertisement)
+		event.Metadata["discovery_protocol"] = "ipv6_router_advertisement"
+		event.Metadata["ipv6_router_lifetime_seconds"] = router.RouterLifetime
+		event.Metadata["ipv6_router_managed_address"] = router.ManagedAddressConfig()
+		event.Metadata["ipv6_router_other_config"] = router.OtherConfig()
 	}
 	if event.Transport == "" && event.Source.IP == "" {
 		return contracts.Event{}, false

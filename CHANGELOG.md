@@ -4,11 +4,51 @@ All notable changes to Overwatch are documented here.
 
 ## Unreleased
 
+## 1.2.0 — Home-Lab Intelligence Pass — 2026-08-25
+
+- Made sensor visibility explicit with persisted placement modes, independent
+  capabilities, expected visibility/blind spots, and bounded flow-table,
+  queue, spool, delivery, drop, decode, and ingestion-lag health metrics.
+- Replaced flow-table exhaustion failure with deterministic least-recently-used
+  partial flushing and explicit idle, active, capacity, shutdown, and manual
+  completion reasons.
+- Expanded Suricata EVE normalization to alert, flow, DNS, TLS, QUIC, anomaly,
+  stats, DHCP, and metadata-only fileinfo, including bounded quarantine,
+  Community ID evidence, JA4 ingestion, a metadata-only deployment profile, and
+  an explicit restrained ET Open update workflow.
+- Added an atomic local dataset lifecycle for ASN MMDB, IEEE OUI, Public Suffix
+  List, and normalized AWS/Azure/GCP/Cloudflare ranges; runtime ASN/OUI/cloud
+  matching is local and provenance-aware, with no per-flow hosted lookups.
+- Made domain-to-flow attribution client scoped, TTL aware, public-suffix aware,
+  confidence ranked, and capable of retaining selected and alternative
+  evidence without turning shared-IP DNS history into a permanent fact.
+- Added audited operator-editable asset roles, bounded deterministic asset
+  baselines, robust median/MAD callback timing, Suricata/JA4 evidence, and
+  informational-by-default watched-country context.
+- Introduced correlated investigations with a visible deterministic 0–100
+  prioritization breakdown, evidence timeline, lifecycle controls, contextual
+  pivots, and durable expiring scoped suppressions that preserve source evidence.
+- Added persisted differential discovery and an optional bounded `arp-scan`
+  backend for eligible directly attached IPv4 fast scans, with Nmap fallback and
+  effective backend/version recording.
+- Changed the default bind to loopback and added one Argon2id operator password,
+  bounded opaque sessions, secure strict cookies, login throttling, logout,
+  revoke-all, CSRF protection, and authenticated API/SSE/metrics/OpenAPI routes
+  while keeping sensor bearer ingestion separate.
+- Added Investigations, persisted asset timeline and role editing, bounded
+  indexed global search, scan diff, suppression management, explicit coverage
+  banners, authentication gate, and a dedicated Privacy surface across desktop
+  and mobile console layouts.
+- Added migrations 6 through 8, including legacy quarantine redaction and
+  complete identifier/enrichment search backfill, incremental sqlc adoption,
+  generated TypeScript types from canonical OpenAPI, curated
+  correctness/security linting, and new parser, capacity, authentication,
+  dataset, and discovery tests.
+
 - Completed the Overwatch identity migration across the Go module, binaries, environment variables, protobuf namespace, database/runtime defaults, deployment units, fixtures, documentation, and operator console.
 - Added a configurable watched-country egress rule backed only by the local GeoIP database, with approximate-location caveats and explicit CDN/VPN/proxy verification guidance.
 - Added filterable Network Field classifications and byte/flow totals for advertising, analytics/attribution, messaging, and watched-jurisdiction traffic using passive DNS, cleartext TLS SNI, ports, and provider infrastructure evidence.
 - Added privacy-preserving advertising-identifier movement correlation: ingestion rejects raw IDFA/GAID/AAID values and accepts only bounded SHA-256 fingerprints from an upstream privacy-aware adapter.
-- Made the HTTPS control plane listen on every IPv4 interface by default for trusted-LAN access, with persistent local certificate generation and local CLI/sensor trust.
 - Replaced phone-width desktop tables and topology crowding with readable asset and conversation cards, a condensed overview, larger touch targets, safe-area handling, and full-width mobile drawers.
 - Added passive DNS-to-IP attribution on external flow endpoints and threat-minded behavioral detections for callback cadence, destination fan-out, uncommon egress ports, encoded-looking DNS, and DNS failure bursts.
 - Added Maxine's bounded host intelligence for process privilege, suspicious executable locations, persistence changes, and Linux/macOS executable memory-map inspection without process arguments or file-content retention.

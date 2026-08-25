@@ -1,16 +1,41 @@
 SHELL := /bin/sh
+
 GO ?= go
 NPM ?= npm
-COMPOSE ?= docker compose -f deploy/compose/compose.yaml
+CONTAINER_ENGINE ?= docker
+COMPOSE ?= $(CONTAINER_ENGINE) compose -f deploy/compose/compose.yaml
 
-.PHONY: bootstrap dev test integration lint check e2e build clean db-up db-down migrate fmt format-check generate benchmark proto security
+VERSION_FILE ?= VERSION
+VERSION ?= $(shell sed -n '1p' $(VERSION_FILE))
+GO_LDFLAGS := -X github.com/isaiahneal/overwatch/internal/version.Version=$(VERSION)
+GOLANGCI_LINT_VERSION ?= v2.12.2
+SQLC_VERSION ?= v1.31.1
+GOLANGCI_LINT := $(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+SQLC := $(GO) run github.com/sqlc-dev/sqlc/cmd/sqlc@$(SQLC_VERSION)
+
+OVERWATCH_TEST_DATABASE_URL ?= postgres://overwatch@127.0.0.1:54329/overwatch?sslmode=disable
+INTEGRATION_TEST_PATTERN ?= ^(TestMigrationAndIdempotentVerticalSlice|TestV12.*)$$
+
+CONTAINER_SERVER_IMAGE ?= overwatch:$(VERSION)
+CONTAINER_SENSOR_REPLAY_IMAGE ?= overwatch-sensor-replay:$(VERSION)
+
+GO_SOURCE_DIRS := cmd internal pkg migrations fixtures/pcaps docs/api
+WEB_EMBED_DIR := internal/api/webdist
+
+.PHONY: bootstrap dev test test-go test-web integration integration-test lint lint-go lint-web \
+	check race e2e build build-go build-web build-cli build-server build-sensor \
+	build-sensor-replay build-sensor-live build-containers container-build \
+	container-build-server container-build-sensor-replay clean db-up db-down migrate \
+	fmt fmt-go fmt-web format-check format-go-check format-web-check generate \
+	generate-go generate-sqlc generate-openapi generated-check benchmark proto security \
+	benchmark-db release-builds release-check verify
 
 bootstrap:
 	$(GO) mod download
 	cd web && $(NPM) ci
 
 db-up:
-	$(COMPOSE) up -d postgres
+	$(COMPOSE) up -d --wait postgres
 
 db-down:
 	$(COMPOSE) down
@@ -21,52 +46,135 @@ migrate:
 dev: db-up
 	@echo "Run 'go run ./cmd/overwatch server run' and 'cd web && npm run dev' in separate terminals."
 
-fmt:
-	gofmt -w $$(find cmd internal pkg migrations fixtures/pcaps -name '*.go' -type f)
+fmt: fmt-go fmt-web
+
+fmt-go:
+	gofmt -w $$(find $(GO_SOURCE_DIRS) -name '*.go' -type f)
+
+fmt-web:
 	cd web && $(NPM) run format
 
-format-check:
-	test -z "$$(gofmt -l $$(find cmd internal pkg migrations fixtures/pcaps -name '*.go' -type f))"
+format-check: format-go-check format-web-check
+
+format-go-check:
+	test -z "$$(gofmt -l $$(find $(GO_SOURCE_DIRS) -name '*.go' -type f))"
+
+format-web-check:
 	cd web && $(NPM) run format:check
 
-test:
+test: test-go test-web
+
+test-go:
 	$(GO) test ./...
+
+test-web:
 	cd web && $(NPM) test -- --run
 
-lint:
-	$(GO) vet ./...
-	$(MAKE) format-check
+lint: lint-go lint-web
+
+lint-go: format-go-check
+	$(GOLANGCI_LINT) run ./...
+
+lint-web: format-web-check
 	cd web && $(NPM) run lint
 	cd web && $(NPM) run typecheck
 
-integration: db-up
-	OVERWATCH_TEST_DATABASE_URL='postgres://overwatch@127.0.0.1:54329/overwatch?sslmode=disable' $(GO) test -count=1 -run TestMigrationAndIdempotentVerticalSlice ./internal/storage/postgres
+integration: db-up integration-test
+
+integration-test:
+	OVERWATCH_TEST_DATABASE_URL='$(OVERWATCH_TEST_DATABASE_URL)' $(GO) test -count=1 -run '$(INTEGRATION_TEST_PATTERN)' ./internal/storage/postgres
 
 proto:
 	protoc -I proto --descriptor_set_out=/tmp/overwatch-proto.pb --include_imports proto/overwatch/v1/events.proto
 
 benchmark:
-	$(GO) test -run '^$$' -bench 'Benchmark(Aggregator|Aggregate|Synthetic)' -benchmem ./internal/flows ./internal/capture
+	$(GO) test -run '^$$' -bench 'Benchmark(FlowAggregationWorkload|FlowTableCapacityPressure)$$' -benchmem -benchtime=1x ./internal/flows
+	$(GO) test -run '^$$' -bench 'Benchmark(AggregatorUpdate|AggregateSerialization|SyntheticPCAPReplay)$$' -benchmem -benchtime=100x ./internal/flows ./internal/capture
+	$(GO) test -run '^$$' -bench '^BenchmarkSuricataEVEParsing$$' -benchmem -benchtime=100x ./internal/adapters
+
+benchmark-db: db-up
+	OVERWATCH_TEST_DATABASE_URL='$(OVERWATCH_TEST_DATABASE_URL)' $(GO) test -run '^TestV12RepresentativeQueryPlans$$' -bench '^BenchmarkV12' -benchmem -benchtime=1x ./internal/storage/postgres
 
 security:
 	$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.7.0 ./...
 	cd web && $(NPM) audit --audit-level=high
 
-check: lint test build proto
+race:
 	$(GO) test -race ./...
+
+check: lint generated-check test build proto race
 
 e2e: db-up build
 	cd web && $(NPM) run e2e
 
-build:
-	mkdir -p bin
-	$(GO) build -trimpath -ldflags "-X github.com/isaiahneal/overwatch/internal/version.Version=$$(cat VERSION)" -o bin/overwatch ./cmd/overwatch
-	$(GO) build -trimpath -ldflags "-X github.com/isaiahneal/overwatch/internal/version.Version=$$(cat VERSION)" -o bin/overwatch-server ./cmd/overwatch-server
-	$(GO) build -trimpath -ldflags "-X github.com/isaiahneal/overwatch/internal/version.Version=$$(cat VERSION)" -o bin/overwatch-sensor ./cmd/overwatch-sensor
-	cd web && $(NPM) run build
+build: build-web
+	$(MAKE) build-go
 
-generate:
+build-go: build-cli build-server build-sensor
+
+build-cli:
+	mkdir -p bin
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(GO_LDFLAGS)" -o bin/overwatch ./cmd/overwatch
+
+build-server:
+	mkdir -p bin
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(GO_LDFLAGS)" -o bin/overwatch-server ./cmd/overwatch-server
+
+# The default sensor remains replay-only so development and CI do not require
+# libpcap headers. The explicit artifact name prevents it from being mistaken
+# for a live-capture build.
+build-sensor-replay:
+	mkdir -p bin
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(GO_LDFLAGS)" -o bin/overwatch-sensor-replay ./cmd/overwatch-sensor
+
+# Keep the historical path for installers while making its replay-only nature
+# traceable to the build-sensor-replay prerequisite.
+build-sensor: build-sensor-replay
+	cp bin/overwatch-sensor-replay bin/overwatch-sensor
+
+# macOS and Linux require libpcap development headers for this target. Building
+# the binary proves the backend is linked; capture permissions are still a
+# runtime concern and are reported by sensor status and doctor.
+build-sensor-live:
+	mkdir -p bin
+	CGO_ENABLED=1 $(GO) build -trimpath -tags libpcap -ldflags "$(GO_LDFLAGS)" -o bin/overwatch-sensor-live ./cmd/overwatch-sensor
+
+build-web:
+	cd web && $(NPM) run build
+	rm -rf $(WEB_EMBED_DIR)
+	mkdir -p $(WEB_EMBED_DIR)
+	cp -R web/dist/. $(WEB_EMBED_DIR)/
+
+container-build-server:
+	$(CONTAINER_ENGINE) build --build-arg VERSION='$(VERSION)' --target server -t '$(CONTAINER_SERVER_IMAGE)' .
+
+container-build-sensor-replay:
+	$(CONTAINER_ENGINE) build --build-arg VERSION='$(VERSION)' --target sensor-replay -t '$(CONTAINER_SENSOR_REPLAY_IMAGE)' .
+
+container-build build-containers: container-build-server container-build-sensor-replay
+
+generate: generate-go generate-sqlc generate-openapi
+
+generate-go:
 	$(GO) generate ./...
+
+generate-sqlc:
+	$(SQLC) generate
+
+generate-openapi:
+	cd web && $(NPM) run generate:api
+
+generated-check:
+	GO='$(GO)' NPM='$(NPM)' SQLC_VERSION='$(SQLC_VERSION)' sh scripts/check-generated.sh
+
+release-builds: build build-sensor-live container-build
+
+# Full local release acceptance. It intentionally includes the database-backed,
+# browser, dependency, benchmark, live-capture, and container gates that are too
+# environment-specific for the fast check target.
+release-check: check integration e2e security benchmark benchmark-db build-sensor-live container-build
+
+verify: check
 
 clean:
 	rm -rf bin web/dist coverage

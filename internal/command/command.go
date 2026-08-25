@@ -3,13 +3,11 @@ package command
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/isaiahneal/overwatch/internal/config"
 	"github.com/isaiahneal/overwatch/internal/storage/postgres"
@@ -94,9 +92,13 @@ func Execute(args []string, environment Environment) int {
 		return runSensorCommand(ctx, environment, cfg, commandArgs, *jsonOutput)
 	case "retention":
 		return runRetention(ctx, environment, cfg, commandArgs, *jsonOutput)
+	case "auth":
+		return runAuthCommand(ctx, environment, cfg, commandArgs, *jsonOutput)
+	case "dataset":
+		return runDatasetCommand(ctx, environment, cfg, commandArgs, *jsonOutput)
 	case "completion":
 		return runCompletion(environment, commandArgs)
-	case "assets", "flows", "alerts", "scans", "scan", "export":
+	case "assets", "asset", "flows", "alerts", "investigation", "investigations", "scans", "scan", "suppressions", "export":
 		return runAPICommand(ctx, environment, cfg, command, commandArgs, *jsonOutput)
 	default:
 		return usageError(environment, fmt.Sprintf("unknown command %q", command))
@@ -158,7 +160,7 @@ func writePrettyJSON(writer io.Writer, value any) {
 }
 
 func printHelp(writer io.Writer) {
-	fmt.Fprintln(writer, `Overwatch 1.1.0
+	fmt.Fprintln(writer, `Overwatch 1.2.0
 
 Local-first network asset intelligence and observability for authorized networks.
 
@@ -172,6 +174,9 @@ Core:
   server run                      Run the network-accessible control plane and web console
   migrate status|up               Inspect or apply PostgreSQL migrations
   retention run [--dry-run]       Apply or preview configured retention windows
+  auth status                     Show operator credential and active-session state
+  auth set-password               Set one Argon2id operator password using a non-echoing prompt
+  auth revoke-sessions            Revoke every operator session
   completion bash|zsh|fish        Generate shell completion
 
 Sensor:
@@ -189,17 +194,15 @@ Discovery and state:
   assets list | assets show <id>
   assets merge <source> <target> --reason <text>
   assets split <source> --reason <text>
+  asset role set <id> <role> [--reason <text>]
+  asset timeline <id>
   flows list
   alerts list | alerts tail | alerts acknowledge|resolve|suppress <id>
+  investigation list|show|acknowledge|resolve <id>
+  scan diff <id>
+  suppressions list
+  dataset list|status|update|import
   export assets|flows`)
-}
-
-func parseDuration(value string, fallback time.Duration) time.Duration {
-	parsed, err := time.ParseDuration(value)
-	if err != nil {
-		return fallback
-	}
-	return parsed
 }
 
 func trimErrorBody(value string) string {
@@ -208,11 +211,4 @@ func trimErrorBody(value string) string {
 		value = value[:1024]
 	}
 	return value
-}
-
-func exitForError(err error) int {
-	if errors.Is(err, os.ErrNotExist) {
-		return ExitNotFound
-	}
-	return ExitUnavailable
 }

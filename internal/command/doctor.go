@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -47,6 +48,17 @@ func runDoctor(parent context.Context, environment Environment, cfg config.Confi
 		status = "pass"
 	}
 	add("capture", status, fmt.Sprintf("backend=%s interfaces=%d; %s", capability.Backend, len(capability.Interfaces), capability.Diagnostic))
+	interfaceDiagnostic := capture.DiagnoseInterface(cfg.Capture.Interface)
+	interfaceStatus := "warn"
+	switch interfaceDiagnostic.PermissionState {
+	case "missing", "denied", "open-failed":
+		interfaceStatus = "fail"
+	case "verified":
+		interfaceStatus = "pass"
+	}
+	add("capture_interface", interfaceStatus, interfaceDiagnostic.Diagnostic)
+	coverageExpected, coverageBlindSpots := networkCoverageSemantics(cfg.Sensor.CoverageMode)
+	add("sensor_coverage", "warn", fmt.Sprintf("mode=%s expected=%s blind_spots=%s", cfg.Sensor.CoverageMode, strings.Join(coverageExpected, "; "), strings.Join(coverageBlindSpots, "; ")))
 	validator, _ := discovery.NewScopeValidator(cfg.AuthorizedScopes, 4096)
 	nmapRunner := scanner.Runner{Executable: "nmap", Scope: validator}
 	if nmapVersion, err := nmapRunner.Version(ctx); err != nil {
@@ -79,20 +91,9 @@ func runDoctor(parent context.Context, environment Environment, cfg config.Confi
 		}
 		store.Close()
 	}
-	healthContext, healthCancel := context.WithTimeout(ctx, time.Second)
-	defer healthCancel()
-	healthRequest, _ := http.NewRequestWithContext(healthContext, http.MethodGet, cfg.Sensor.ControlPlaneURL+"/healthz", nil)
-	if response, err := http.DefaultClient.Do(healthRequest); err != nil {
-		add("sensor_transport", "warn", "control plane is not reachable; expected when it is stopped")
-	} else {
-		_ = response.Body.Close()
-		if response.StatusCode == http.StatusOK {
-			add("sensor_transport", "pass", "control plane health endpoint reachable")
-		} else {
-			add("sensor_transport", "warn", response.Status)
-		}
-	}
-	listener, err := net.Listen("tcp", cfg.Server.ListenAddress)
+	transportCheck := doctorSensorTransport(ctx, cfg)
+	add(transportCheck.Name, transportCheck.Status, transportCheck.Detail)
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Server.ListenAddress)
 	if err != nil {
 		add("control_plane_port", "warn", "address is already in use; this is expected if Overwatch is running")
 	} else {
@@ -110,7 +111,7 @@ func runDoctor(parent context.Context, environment Environment, cfg config.Confi
 	} else {
 		available := filesystem.Bavail * uint64(filesystem.Bsize)
 		diskStatus := "pass"
-		if available < uint64(cfg.Sensor.SpoolMaxBytes*2) {
+		if cfg.Sensor.SpoolMaxBytes > 0 && available < uint64(cfg.Sensor.SpoolMaxBytes)*2 {
 			diskStatus = "warn"
 		}
 		add("disk", diskStatus, fmt.Sprintf("%d MiB available", available>>20))
@@ -129,4 +130,26 @@ func runDoctor(parent context.Context, environment Environment, cfg config.Confi
 		return ExitUnavailable
 	}
 	return ExitOK
+}
+
+func doctorSensorTransport(ctx context.Context, cfg config.Config) doctorCheck {
+	healthContext, healthCancel := context.WithTimeout(ctx, time.Second)
+	defer healthCancel()
+	client, err := controlPlaneHTTPClient(cfg, time.Second)
+	if err != nil {
+		return doctorCheck{Name: "sensor_transport", Status: "warn", Detail: "configured TLS trust unavailable: " + err.Error()}
+	}
+	healthRequest, err := http.NewRequestWithContext(healthContext, http.MethodGet, cfg.Sensor.ControlPlaneURL+"/healthz", nil)
+	if err != nil {
+		return doctorCheck{Name: "sensor_transport", Status: "warn", Detail: "invalid control-plane health URL: " + err.Error()}
+	}
+	response, err := client.Do(healthRequest)
+	if err != nil {
+		return doctorCheck{Name: "sensor_transport", Status: "warn", Detail: "control plane is not reachable with the configured TLS certificate; expected when it is stopped"}
+	}
+	defer response.Body.Close()
+	if response.StatusCode == http.StatusOK {
+		return doctorCheck{Name: "sensor_transport", Status: "pass", Detail: "control plane health endpoint reachable with configured TLS trust"}
+	}
+	return doctorCheck{Name: "sensor_transport", Status: "warn", Detail: response.Status}
 }
