@@ -28,22 +28,23 @@ func (d *Duration) UnmarshalText(text []byte) error {
 func (d Duration) Value() time.Duration { return time.Duration(d) }
 
 type Config struct {
-	ConfigVersion    int                    `yaml:"config_version" json:"config_version"`
-	Server           Server                 `yaml:"server" json:"server"`
-	Database         Database               `yaml:"database" json:"database"`
-	Sensor           Sensor                 `yaml:"sensor" json:"sensor"`
-	Capture          Capture                `yaml:"capture" json:"capture"`
-	AuthorizedScopes []string               `yaml:"authorized_scopes" json:"authorized_scopes"`
-	ScanProfiles     map[string]ScanProfile `yaml:"scan_profiles" json:"scan_profiles"`
-	Detections       Detections             `yaml:"detections" json:"detections"`
-	Retention        Retention              `yaml:"retention" json:"retention"`
-	Privacy          Privacy                `yaml:"privacy" json:"privacy"`
-	Telemetry        Telemetry              `yaml:"telemetry" json:"telemetry"`
-	Authentication   Authentication         `yaml:"authentication" json:"authentication"`
-	AI               AI                     `yaml:"ai" json:"ai"`
-	Adapters         Adapters               `yaml:"adapters" json:"adapters"`
-	Enrichment       Enrichment             `yaml:"enrichment" json:"enrichment"`
-	HostIntelligence HostIntelligence       `yaml:"host_intelligence" json:"host_intelligence"`
+	ConfigVersion      int                    `yaml:"config_version" json:"config_version"`
+	Server             Server                 `yaml:"server" json:"server"`
+	Database           Database               `yaml:"database" json:"database"`
+	Sensor             Sensor                 `yaml:"sensor" json:"sensor"`
+	Capture            Capture                `yaml:"capture" json:"capture"`
+	AuthorizedScopes   []string               `yaml:"authorized_scopes" json:"authorized_scopes"`
+	ScanProfiles       map[string]ScanProfile `yaml:"scan_profiles" json:"scan_profiles"`
+	Detections         Detections             `yaml:"detections" json:"detections"`
+	Retention          Retention              `yaml:"retention" json:"retention"`
+	Privacy            Privacy                `yaml:"privacy" json:"privacy"`
+	Telemetry          Telemetry              `yaml:"telemetry" json:"telemetry"`
+	Authentication     Authentication         `yaml:"authentication" json:"authentication"`
+	AI                 AI                     `yaml:"ai" json:"ai"`
+	Adapters           Adapters               `yaml:"adapters" json:"adapters"`
+	Enrichment         Enrichment             `yaml:"enrichment" json:"enrichment"`
+	ThreatIntelligence ThreatIntelligence     `yaml:"threat_intelligence" json:"threat_intelligence"`
+	HostIntelligence   HostIntelligence       `yaml:"host_intelligence" json:"host_intelligence"`
 }
 
 type Server struct {
@@ -121,6 +122,13 @@ type GeoIP struct {
 	Source       string `yaml:"source" json:"source"`
 }
 
+// ThreatIntelligence contains local policy, not a claim that every host in a
+// country is malicious. Country matching is only applied when the configured
+// local GeoIP database returns a country code.
+type ThreatIntelligence struct {
+	WatchedCountryCodes []string `yaml:"watched_country_codes" json:"watched_country_codes"`
+}
+
 type Privacy struct {
 	RetainPayloads     bool `yaml:"retain_payloads" json:"retain_payloads"`
 	RetainHTTPMetadata bool `yaml:"retain_http_metadata" json:"retain_http_metadata"`
@@ -146,8 +154,8 @@ type AI struct {
 func Default() Config {
 	return Config{
 		ConfigVersion:    1,
-		Server:           Server{ListenAddress: "0.0.0.0:7842", PublicBaseURL: "https://127.0.0.1:7842", TLSCertificateFile: "data/tls/overcast.crt", TLSPrivateKeyFile: "data/tls/overcast.key", ReadTimeout: Duration(15 * time.Second), WriteTimeout: Duration(30 * time.Second), RequestBodyLimitBytes: 1 << 20},
-		Database:         Database{URL: "postgres://overcast@127.0.0.1:54329/overcast?sslmode=disable", MaxConnections: 12, MinConnections: 2},
+		Server:           Server{ListenAddress: "0.0.0.0:7842", PublicBaseURL: "https://127.0.0.1:7842", TLSCertificateFile: "data/tls/overwatch.crt", TLSPrivateKeyFile: "data/tls/overwatch.key", ReadTimeout: Duration(15 * time.Second), WriteTimeout: Duration(30 * time.Second), RequestBodyLimitBytes: 1 << 20},
+		Database:         Database{URL: "postgres://overwatch@127.0.0.1:54329/overwatch?sslmode=disable", MaxConnections: 12, MinConnections: 2},
 		Sensor:           Sensor{ID: "sensor-local", Name: "Local sensor", ControlPlaneURL: "https://127.0.0.1:7842", SpoolDirectory: "data/spool", SpoolMaxBytes: 64 << 20, QueueCapacity: 2048},
 		AuthorizedScopes: []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"},
 		ScanProfiles: map[string]ScanProfile{
@@ -160,22 +168,25 @@ func Default() Config {
 			"service.new":                    true,
 			"identity.ip_conflict":           true,
 			"sensor.packet_drops":            true,
+			"network.watched_country":        true,
 			"network.suspicious_egress_port": true,
 			"network.beacon_pattern":         true,
 			"network.destination_fanout":     true,
 			"network.dns_tunnel_pattern":     true,
 			"network.nxdomain_burst":         true,
+			"privacy.ad_identifier_movement": true,
 			"host.privilege_mismatch":        true,
 			"host.suspicious_executable":     true,
 			"host.persistence_change":        true,
 			"host.memory_anomaly":            true,
 		}},
-		Retention:        Retention{ObservationsDays: 30, FlowsDays: 14, AuditDays: 365},
-		Telemetry:        Telemetry{Enabled: true, Path: "/metrics"},
-		Authentication:   Authentication{SensorTokens: map[string]string{}},
-		Adapters:         Adapters{Zeek: Adapter{Enabled: true}, Suricata: Adapter{Enabled: true}},
-		Enrichment:       Enrichment{GeoIP: GeoIP{DatabasePath: "data/geoip/dbip-city-lite.mmdb", Source: "DB-IP Lite"}},
-		HostIntelligence: HostIntelligence{Enabled: true, Interval: Duration(2 * time.Minute), MaxProcesses: 4096, MaxFiles: 4096, HashMaxBytes: 4 << 20},
+		Retention:          Retention{ObservationsDays: 30, FlowsDays: 14, AuditDays: 365},
+		Telemetry:          Telemetry{Enabled: true, Path: "/metrics"},
+		Authentication:     Authentication{SensorTokens: map[string]string{}},
+		Adapters:           Adapters{Zeek: Adapter{Enabled: true}, Suricata: Adapter{Enabled: true}},
+		Enrichment:         Enrichment{GeoIP: GeoIP{DatabasePath: "data/geoip/dbip-city-lite.mmdb", Source: "DB-IP Lite"}},
+		ThreatIntelligence: ThreatIntelligence{WatchedCountryCodes: []string{"CN", "HK", "MO", "CU", "IR", "KP", "RU"}},
+		HostIntelligence:   HostIntelligence{Enabled: true, Interval: Duration(2 * time.Minute), MaxProcesses: 4096, MaxFiles: 4096, HashMaxBytes: 4 << 20},
 	}
 }
 
@@ -216,31 +227,31 @@ func decode(reader io.Reader, cfg *Config) error {
 }
 
 func applyEnvironment(cfg *Config) {
-	if value := os.Getenv("OVERCAST_DATABASE_URL"); value != "" {
+	if value := os.Getenv("OVERWATCH_DATABASE_URL"); value != "" {
 		cfg.Database.URL = value
 	}
-	if value := os.Getenv("OVERCAST_LISTEN_ADDRESS"); value != "" {
+	if value := os.Getenv("OVERWATCH_LISTEN_ADDRESS"); value != "" {
 		cfg.Server.ListenAddress = value
 	}
-	if value := os.Getenv("OVERCAST_PUBLIC_BASE_URL"); value != "" {
+	if value := os.Getenv("OVERWATCH_PUBLIC_BASE_URL"); value != "" {
 		cfg.Server.PublicBaseURL = value
 	}
-	if value := os.Getenv("OVERCAST_TLS_CERTIFICATE_FILE"); value != "" {
+	if value := os.Getenv("OVERWATCH_TLS_CERTIFICATE_FILE"); value != "" {
 		cfg.Server.TLSCertificateFile = value
 	}
-	if value := os.Getenv("OVERCAST_TLS_PRIVATE_KEY_FILE"); value != "" {
+	if value := os.Getenv("OVERWATCH_TLS_PRIVATE_KEY_FILE"); value != "" {
 		cfg.Server.TLSPrivateKeyFile = value
 	}
-	if value := os.Getenv("OVERCAST_CONTROL_PLANE_URL"); value != "" {
+	if value := os.Getenv("OVERWATCH_CONTROL_PLANE_URL"); value != "" {
 		cfg.Sensor.ControlPlaneURL = value
 	}
-	if value := os.Getenv("OVERCAST_SENSOR_ID"); value != "" {
+	if value := os.Getenv("OVERWATCH_SENSOR_ID"); value != "" {
 		cfg.Sensor.ID = value
 	}
-	if token := os.Getenv("OVERCAST_SENSOR_TOKEN_HASH"); token != "" {
+	if token := os.Getenv("OVERWATCH_SENSOR_TOKEN_HASH"); token != "" {
 		cfg.Authentication.SensorTokens[cfg.Sensor.ID] = token
 	}
-	if value := os.Getenv("OVERCAST_GEOIP_DATABASE_PATH"); value != "" {
+	if value := os.Getenv("OVERWATCH_GEOIP_DATABASE_PATH"); value != "" {
 		cfg.Enrichment.GeoIP.DatabasePath = value
 	}
 }
@@ -278,7 +289,7 @@ func (cfg Config) Validate() error {
 		problems = append(problems, errors.New("sensor id, queue_capacity, or spool_max_bytes is invalid"))
 	}
 	if cfg.Capture.PayloadRetention || cfg.Privacy.RetainPayloads {
-		problems = append(problems, errors.New("packet payload retention is not supported in this Overcast release"))
+		problems = append(problems, errors.New("packet payload retention is not supported in this Overwatch release"))
 	}
 	for _, scope := range cfg.AuthorizedScopes {
 		if _, _, err := net.ParseCIDR(scope); err != nil {
@@ -303,6 +314,18 @@ func (cfg Config) Validate() error {
 			problems = append(problems, errors.New("detection rule identifiers must be between 1 and 128 characters"))
 		}
 	}
+	seenCountryCodes := make(map[string]bool, len(cfg.ThreatIntelligence.WatchedCountryCodes))
+	for _, rawCode := range cfg.ThreatIntelligence.WatchedCountryCodes {
+		code := strings.ToUpper(strings.TrimSpace(rawCode))
+		if len(code) != 2 || code[0] < 'A' || code[0] > 'Z' || code[1] < 'A' || code[1] > 'Z' {
+			problems = append(problems, fmt.Errorf("threat_intelligence.watched_country_codes contains invalid ISO 3166-1 alpha-2 code %q", rawCode))
+			continue
+		}
+		if seenCountryCodes[code] {
+			problems = append(problems, fmt.Errorf("threat_intelligence.watched_country_codes contains duplicate code %q", code))
+		}
+		seenCountryCodes[code] = true
+	}
 	if cfg.HostIntelligence.Interval.Value() < 15*time.Second || cfg.HostIntelligence.Interval.Value() > 24*time.Hour {
 		problems = append(problems, errors.New("host_intelligence.interval must be between 15s and 24h"))
 	}
@@ -310,7 +333,7 @@ func (cfg Config) Validate() error {
 		problems = append(problems, errors.New("host_intelligence process, file, or hashing limit is invalid"))
 	}
 	if cfg.AI.Enabled {
-		problems = append(problems, errors.New("AI providers are intentionally disabled in this Overcast release; deterministic summaries remain available"))
+		problems = append(problems, errors.New("AI providers are intentionally disabled in this Overwatch release; deterministic summaries remain available"))
 	}
 	return errors.Join(problems...)
 }

@@ -16,7 +16,12 @@ function endpoint(ip: string, thisDevice = false): FlowEndpoint {
     domains: [],
     local: thisDevice,
     this_device: thisDevice,
-    geo: { scope: thisDevice ? 'local' : 'external', approximate: true, database_available: true },
+    geo: {
+      scope: thisDevice ? 'local' : 'external',
+      approximate: true,
+      database_available: true,
+      country_watched: false,
+    },
   };
 }
 
@@ -90,5 +95,28 @@ describe('busiestUniqueLinks', () => {
     expect(middleEllipsis('2606:4700:4700:0000:0000:0000:0000:1111', 24)).toMatch(
       /^2606:4700.*1111$/,
     );
+  });
+
+  it('includes traffic-intelligence evidence in deterministic search', () => {
+    const classified = flow('imessage', '192.168.1.10', '17.188.20.15', 100, true);
+    classified.intelligence = [
+      {
+        category: 'messaging',
+        service: 'iMessage',
+        provider: 'Apple',
+        domain: 'identity.ess.apple.com',
+        confidence: 0.94,
+        basis: 'Observed Apple ESS service domain',
+      },
+    ];
+    expect(
+      flowMatches(classified, {
+        scope: 'all',
+        protocols: new Set(),
+        direction: 'all',
+        timeWindow: 'all',
+        query: 'imessage',
+      }),
+    ).toBe(true);
   });
 });

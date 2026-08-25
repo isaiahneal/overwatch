@@ -5,7 +5,7 @@ import (
 	"net/netip"
 	"sort"
 
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 )
 
 // NetworkSuggestions reports private IPv4 networks that are actually attached

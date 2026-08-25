@@ -3,19 +3,23 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/isaiahneal/overcast/internal/ids"
-	"github.com/isaiahneal/overcast/internal/storage"
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/internal/ids"
+	"github.com/isaiahneal/overwatch/internal/storage"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 	"github.com/jackc/pgx/v5"
 )
 
 func (s *Store) Ingest(ctx context.Context, event contracts.Event) (storage.IngestResult, error) {
+	if rawAdvertisingIdentifierPresent(event.Metadata) {
+		return storage.IngestResult{}, errors.New("raw advertising identifiers are forbidden at the storage boundary")
+	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return storage.IngestResult{}, fmt.Errorf("begin ingestion: %w", err)
@@ -138,10 +142,26 @@ func (s *Store) Ingest(ctx context.Context, event contracts.Event) (storage.Inge
 	if intelligenceAlertID != "" {
 		result.AlertID = intelligenceAlertID
 	}
+	privacyAlertID, err := s.ingestAdvertisingIdentifiers(ctx, tx, event, assetID, result.FlowID)
+	if err != nil {
+		return storage.IngestResult{}, err
+	}
+	if privacyAlertID != "" {
+		result.AlertID = privacyAlertID
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return storage.IngestResult{}, fmt.Errorf("commit ingestion: %w", err)
 	}
 	return result, nil
+}
+
+func rawAdvertisingIdentifierPresent(metadata map[string]any) bool {
+	for _, key := range []string{"advertising_id", "idfa", "gaid", "aaid"} {
+		if value, exists := metadata[key]; exists && strings.TrimSpace(fmt.Sprint(value)) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func resolveAsset(ctx context.Context, tx pgx.Tx, event contracts.Event) (assetID string, created bool, conflictAssetID string, err error) {

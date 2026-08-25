@@ -7,16 +7,16 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/isaiahneal/overcast/internal/command"
-	"github.com/isaiahneal/overcast/internal/config"
-	"github.com/isaiahneal/overcast/internal/testconsole"
+	"github.com/isaiahneal/overwatch/internal/command"
+	"github.com/isaiahneal/overwatch/internal/config"
+	"github.com/isaiahneal/overwatch/internal/testconsole"
 )
 
 func main() {
-	configPath := os.Getenv("OVERCAST_CONFIG")
+	configPath := os.Getenv("OVERWATCH_CONFIG")
 	if configPath == "" {
-		if _, err := os.Stat("overcast.yaml"); err == nil {
-			configPath = "overcast.yaml"
+		if _, err := os.Stat("overwatch.yaml"); err == nil {
+			configPath = "overwatch.yaml"
 		}
 	}
 	cfg, err := config.Load(configPath)

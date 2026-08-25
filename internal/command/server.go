@@ -11,15 +11,15 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/isaiahneal/overcast/internal/api"
-	"github.com/isaiahneal/overcast/internal/config"
-	"github.com/isaiahneal/overcast/internal/discovery"
-	"github.com/isaiahneal/overcast/internal/events"
-	"github.com/isaiahneal/overcast/internal/scanner"
-	"github.com/isaiahneal/overcast/internal/scheduler"
-	"github.com/isaiahneal/overcast/internal/storage/postgres"
-	"github.com/isaiahneal/overcast/internal/telemetry"
-	"github.com/isaiahneal/overcast/internal/version"
+	"github.com/isaiahneal/overwatch/internal/api"
+	"github.com/isaiahneal/overwatch/internal/config"
+	"github.com/isaiahneal/overwatch/internal/discovery"
+	"github.com/isaiahneal/overwatch/internal/events"
+	"github.com/isaiahneal/overwatch/internal/scanner"
+	"github.com/isaiahneal/overwatch/internal/scheduler"
+	"github.com/isaiahneal/overwatch/internal/storage/postgres"
+	"github.com/isaiahneal/overwatch/internal/telemetry"
+	"github.com/isaiahneal/overwatch/internal/version"
 )
 
 func runServer(parent context.Context, cfg config.Config) error {
@@ -40,6 +40,7 @@ func runServer(parent context.Context, cfg config.Config) error {
 	defer store.Close()
 	store.ConfigureLocalDevice(cfg.Sensor.ID)
 	store.ConfigureDetections(cfg.Detections.Rules)
+	store.ConfigureThreatIntelligence(cfg.ThreatIntelligence)
 	if err := store.ConfigureGeoIP(cfg.Enrichment.GeoIP.DatabasePath, cfg.Enrichment.GeoIP.Source); err != nil {
 		return err
 	}
@@ -68,7 +69,7 @@ func runServer(parent context.Context, cfg config.Config) error {
 	}
 	result := make(chan error, 1)
 	go func() {
-		logger.Info("Overcast HTTPS control plane starting", "version", version.Version, "listen_address", cfg.Server.ListenAddress)
+		logger.Info("Overwatch HTTPS control plane starting", "version", version.Version, "listen_address", cfg.Server.ListenAddress)
 		result <- httpServer.ListenAndServeTLS(cfg.Server.TLSCertificateFile, cfg.Server.TLSPrivateKeyFile)
 	}()
 	select {
@@ -83,7 +84,7 @@ func runServer(parent context.Context, cfg config.Config) error {
 		if err := httpServer.Shutdown(shutdownContext); err != nil {
 			return fmt.Errorf("graceful shutdown: %w", err)
 		}
-		logger.Info("Overcast control plane stopped cleanly")
+		logger.Info("Overwatch control plane stopped cleanly")
 		return nil
 	}
 }

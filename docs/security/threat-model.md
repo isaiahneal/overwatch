@@ -2,7 +2,7 @@
 
 ## Scope and trust boundaries
 
-Overcast handles security-sensitive network metadata. This release assumes one
+Overwatch handles security-sensitive network metadata. This release assumes one
 operator on a trusted private network, a host firewall that limits the control
 plane to that network, PostgreSQL on a trusted host/network, and sensors running
 only on networks the operator owns or is authorized to monitor. A compromised
@@ -16,7 +16,7 @@ fingerprint, host metadata, and API input are untrusted.
 
 ## Threats and controls
 
-| Threat | Overcast control | Residual risk / status |
+| Threat | Overwatch control | Residual risk / status |
 |---|---|---|
 | Privileged capture compromise | Sensor is a separate binary/process; server never needs root; sensor accepts no arbitrary command channel; systemd capability set is bounded | Runtime privilege dropping after opening libpcap is not yet implemented; hardware acceptance pending |
 | Malicious packet input | gopacket parsing, hard 1 MiB packet rejection in replay, fuzz tests, metadata-only output | Parser/library vulnerabilities remain dependency risk |
@@ -24,6 +24,9 @@ fingerprint, host metadata, and API input are untrusted.
 | Host detector false attribution | Rules describe observed behavior, confidence, competing explanations, and next checks; Maxine never assigns an actor | Skilled tradecraft can look normal and normal JIT/update/admin behavior can look suspicious |
 | Memory inspection abuse | Linux reads accessible `/proc` maps; macOS runs bounded, timed `vmmap` samples with output caps | Inspection may require elevated rights, miss protected/inactive processes, or add measurable host load |
 | Packet payload leakage | Payload bytes are never copied into normalized events; config rejects payload retention | DNS names and network relationships remain sensitive metadata |
+| Application over-attribution | Narrow domain matches carry confidence/basis; APNs is labeled as shared push infrastructure rather than definitive iMessage; opaque HTTPS is not classified | Domains and infrastructure change; VPN/CDN/proxy paths and shared services can still mislead |
+| Country over-attribution | Country policy requires local MMDB evidence, is labeled approximate, and recommends domain/process/CDN/VPN verification before action | IP registration is not endpoint ownership, route path, user nationality, or malicious intent |
+| Advertising-ID privacy leakage | Raw IDFA/GAID/AAID fields are rejected at validation and storage; only bounded one-way fingerprints from an upstream adapter are correlated and retained | Stable hashes remain linkable and can reflect adapter error, shared/restored profiles, or asset misattribution |
 | Malformed Nmap XML | 16 MiB stdout cap, 64 KiB stderr cap, only Nmap's exact inert `DOCTYPE nmaprun` is stripped, every other DTD/entity is rejected, strict XML parser, address/port validation, fuzz fixtures | Nmap itself remains a privileged external dependency if deployed incorrectly |
 | Malformed Zeek/Suricata JSON | 1 MiB record cap, typed parsers, required fields, version/source attribution, unknown-field tolerance, fixtures and fuzzing | File import currently stops on the first malformed line; batch quarantine UX remains future work |
 | Sensor impersonation | HTTPS transport plus optional per-sensor high-entropy bearer token; only SHA-256 token hashes in config; constant-time comparison | The locally trusted server certificate does not provide sensor identity; per-sensor mTLS is deferred and untrusted remote use is unsupported |
@@ -76,5 +79,5 @@ If a sensor token may be compromised, remove its hash from configuration,
 restart the control plane, replace the plaintext environment secret, and inspect
 `observations`, `ingestion_failures`, `audit_events`, and sensor timestamps for
 unexpected IDs or volume. Preserve the PostgreSQL volume before destructive
-analysis. Browser-test records are confined to a separate `overcast_e2e`
+analysis. Browser-test records are confined to a separate `overwatch_e2e`
 schema and must never be used as an incident cleanup mechanism.

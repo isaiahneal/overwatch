@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 )
 
 type Capability struct {

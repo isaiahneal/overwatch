@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 )
 
 func flowEvent(at time.Time, source, destination string, sourcePort, destinationPort uint16) contracts.Event {

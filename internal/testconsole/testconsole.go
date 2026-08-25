@@ -8,14 +8,14 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/isaiahneal/overcast/internal/config"
-	"github.com/isaiahneal/overcast/internal/events"
-	"github.com/isaiahneal/overcast/internal/storage/postgres"
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/internal/config"
+	"github.com/isaiahneal/overwatch/internal/events"
+	"github.com/isaiahneal/overwatch/internal/storage/postgres"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 )
 
 const (
-	testSchema   = "overcast_e2e"
+	testSchema   = "overwatch_e2e"
 	testSensorID = "sensor-browser-test"
 )
 
@@ -40,11 +40,11 @@ func Prepare(ctx context.Context, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
-	if _, err := adminStore.Pool().Exec(ctx, `DROP SCHEMA IF EXISTS overcast_e2e CASCADE`); err != nil {
+	if _, err := adminStore.Pool().Exec(ctx, `DROP SCHEMA IF EXISTS overwatch_e2e CASCADE`); err != nil {
 		adminStore.Close()
 		return fmt.Errorf("reset browser-test schema: %w", err)
 	}
-	if _, err := adminStore.Pool().Exec(ctx, `CREATE SCHEMA overcast_e2e`); err != nil {
+	if _, err := adminStore.Pool().Exec(ctx, `CREATE SCHEMA overwatch_e2e`); err != nil {
 		adminStore.Close()
 		return fmt.Errorf("create browser-test schema: %w", err)
 	}
@@ -56,6 +56,7 @@ func Prepare(ctx context.Context, cfg config.Config) error {
 	}
 	defer store.Close()
 	store.ConfigureDetections(cfg.Detections.Rules)
+	store.ConfigureThreatIntelligence(cfg.ThreatIntelligence)
 	if err := store.ConfigureGeoIP(cfg.Enrichment.GeoIP.DatabasePath, cfg.Enrichment.GeoIP.Source); err != nil {
 		return err
 	}
@@ -82,10 +83,10 @@ func eventsForBrowser(now time.Time) []contracts.Event {
 	}
 	devices := []device{
 		{"gateway", "02:00:00:00:00:01", "192.168.50.1", "northstar-gateway.local", "1.1.1.1", "one.one.one.one", "gateway", "Ubiquiti", 53, 8420},
-		{"laptop", "02:00:00:00:00:10", "192.168.50.10", "isaiah-mbp.local", "104.18.32.47", "edge.fixture.invalid", "laptop", "Apple", 443, 284000},
-		{"phone", "06:00:00:00:00:21", "192.168.50.21", "phone.local", "17.253.144.10", "push.fixture.invalid", "phone", "Apple", 443, 99000},
+		{"laptop", "02:00:00:00:00:10", "192.168.50.10", "isaiah-mbp.local", "104.18.32.47", "googleads.g.doubleclick.net", "laptop", "Apple", 443, 284000},
+		{"phone", "06:00:00:00:00:21", "192.168.50.21", "phone.local", "17.253.144.10", "identity.ess.apple.com", "phone", "Apple", 443, 99000},
 		{"iot", "02:00:00:00:00:31", "192.168.50.31", "living-room-light.local", "192.168.50.1", "northstar-gateway.local", "light", "Philips Hue", 53, 1400},
-		{"server", "02:00:00:00:00:40", "192.168.50.40", "studio-server.local", "151.101.1.69", "packages.fixture.invalid", "server", "Synology", 443, 810000},
+		{"server", "02:00:00:00:00:40", "192.168.50.40", "studio-server.local", "77.88.8.8", "mirror.yandex.ru", "server", "Synology", 443, 810000},
 		{"new-device", "06:00:00:00:00:55", "192.168.50.55", "unknown-55.local", "192.168.50.1", "northstar-gateway.local", "unknown", "", 53, 860},
 	}
 	result := make([]contracts.Event, 0, 13)

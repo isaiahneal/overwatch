@@ -10,16 +10,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/isaiahneal/overcast/internal/config"
-	"github.com/isaiahneal/overcast/internal/storage"
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/internal/config"
+	"github.com/isaiahneal/overwatch/internal/storage"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestMigrationAndIdempotentVerticalSlice(t *testing.T) {
-	databaseURL := os.Getenv("OVERCAST_TEST_DATABASE_URL")
+	databaseURL := os.Getenv("OVERWATCH_TEST_DATABASE_URL")
 	if databaseURL == "" {
-		t.Skip("OVERCAST_TEST_DATABASE_URL is not set")
+		t.Skip("OVERWATCH_TEST_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
 	admin, err := pgxpool.New(ctx, databaseURL)
@@ -52,7 +52,7 @@ func TestMigrationAndIdempotentVerticalSlice(t *testing.T) {
 	event := contracts.Event{
 		SchemaVersion: 1, EventID: "evt-integration-1", IdempotencyKey: "fixture:1", SensorID: "sensor-test", Kind: contracts.EventServiceObservation,
 		ObservedAt: observedAt, Interface: "en0", IPVersion: 4, Transport: "tcp",
-		Source:      contracts.Endpoint{MAC: "02:00:00:00:00:10", IP: "192.168.1.10", Hostname: "overcast-laptop.local"},
+		Source:      contracts.Endpoint{MAC: "02:00:00:00:00:10", IP: "192.168.1.10", Hostname: "overwatch-laptop.local"},
 		Destination: contracts.Endpoint{IP: "192.168.1.1", Hostname: "control.example.test", Port: 443}, Packets: 2, Bytes: 240, Direction: "local", Observation: "fixture",
 		Service:  &contracts.Service{Port: 22, Protocol: "tcp", Name: "ssh", Product: "OpenSSH", Version: "9.9", Confidence: 95},
 		Evidence: []contracts.Evidence{{ID: "evidence-integration-1", Source: "fixture", Summary: "Deterministic service fixture", Confidence: 1}},
@@ -79,7 +79,7 @@ func TestMigrationAndIdempotentVerticalSlice(t *testing.T) {
 	if err != nil || len(listedAssets.Items) != 1 || len(listedAssets.Items[0].Services) != 1 {
 		t.Fatalf("asset list omitted service enrichment: %+v err=%v", listedAssets, err)
 	}
-	for _, query := range []string{"OpenSSH", "02:00:00:00:00:10", "overcast-laptop.local", "laptop"} {
+	for _, query := range []string{"OpenSSH", "02:00:00:00:00:10", "overwatch-laptop.local", "laptop"} {
 		matching, queryErr := store.ListAssets(ctx, storage.ListOptions{Limit: 10, Query: query})
 		if queryErr != nil || len(matching.Items) != 1 || matching.Items[0].ID != first.AssetID {
 			t.Fatalf("asset search %q result=%+v err=%v", query, matching, queryErr)
@@ -95,6 +95,17 @@ func TestMigrationAndIdempotentVerticalSlice(t *testing.T) {
 	alerts, err := store.ListAlerts(ctx, structToListOptions(10))
 	if err != nil || len(alerts.Items) != 2 {
 		t.Fatalf("unexpected alerts: %+v err=%v", alerts, err)
+	}
+	identifierHash := "sha256:" + strings.Repeat("a", 64)
+	adFirst := event
+	adFirst.EventID = "evt-ad-first"
+	adFirst.IdempotencyKey = "fixture:ad:first"
+	adFirst.Kind = contracts.EventNetworkObservation
+	adFirst.Service = nil
+	adFirst.ObservedAt = observedAt.Add(500 * time.Millisecond)
+	adFirst.Metadata = map[string]any{"advertising_id_hashes": []map[string]any{{"kind": "idfa", "hash": identifierHash, "domain": "app.appsflyer.com"}}}
+	if _, err := store.Ingest(ctx, adFirst); err != nil {
+		t.Fatalf("first advertising identifier sighting: %v", err)
 	}
 
 	var wait sync.WaitGroup
@@ -128,10 +139,24 @@ func TestMigrationAndIdempotentVerticalSlice(t *testing.T) {
 	secondEvent.IdempotencyKey = "fixture:second-asset"
 	secondEvent.Source = contracts.Endpoint{MAC: "02:00:00:00:00:20", IP: "192.168.1.20", Hostname: "second.local"}
 	secondEvent.ObservedAt = observedAt.Add(20 * time.Second)
+	secondEvent.Kind = contracts.EventNetworkObservation
 	secondEvent.Service = nil
+	secondEvent.Metadata = map[string]any{"advertising_id_hashes": []map[string]any{{"kind": "idfa", "hash": identifierHash, "domain": "app.appsflyer.com"}}}
 	secondResult, err := store.Ingest(ctx, secondEvent)
 	if err != nil {
 		t.Fatal(err)
+	}
+	var identifierSightings int
+	if err := store.Pool().QueryRow(ctx, `SELECT count(*) FROM advertising_identifier_sightings WHERE identifier_hash=$1`, identifierHash).Scan(&identifierSightings); err != nil || identifierSightings != 2 {
+		t.Fatalf("advertising identifier sightings=%d err=%v", identifierSightings, err)
+	}
+	alerts, err = store.ListAlerts(ctx, structToListOptions(20))
+	foundMovement := false
+	for _, alert := range alerts.Items {
+		foundMovement = foundMovement || alert.RuleID == "privacy.ad_identifier_movement"
+	}
+	if err != nil || !foundMovement {
+		t.Fatalf("advertising identifier movement alert missing: %+v err=%v", alerts, err)
 	}
 	action, err := store.MergeAssets(ctx, secondResult.AssetID, first.AssetID, "integration-test", "fixture identities belong together")
 	if err != nil || action.TargetAssetID != first.AssetID {
@@ -147,11 +172,11 @@ func TestMigrationAndIdempotentVerticalSlice(t *testing.T) {
 
 	retentionNow := observedAt.AddDate(0, 0, 40)
 	preview, err := store.RunRetention(ctx, config.Retention{ObservationsDays: 30, FlowsDays: 14, AuditDays: 365}, retentionNow, true)
-	if err != nil || preview.DeletedCounts["observations"] != 10 || preview.DeletedCounts["flows"] != 2 {
+	if err != nil || preview.DeletedCounts["observations"] != 11 || preview.DeletedCounts["flows"] != 2 || preview.DeletedCounts["advertising_identifier_sightings"] != 2 {
 		t.Fatalf("retention preview=%+v err=%v", preview, err)
 	}
 	retained, err := store.RunRetention(ctx, config.Retention{ObservationsDays: 30, FlowsDays: 14, AuditDays: 365}, retentionNow, false)
-	if err != nil || retained.JobID == "" || retained.DeletedCounts["observations"] != 10 {
+	if err != nil || retained.JobID == "" || retained.DeletedCounts["observations"] != 11 || retained.DeletedCounts["advertising_identifier_sightings"] != 2 {
 		t.Fatalf("retention result=%+v err=%v", retained, err)
 	}
 }

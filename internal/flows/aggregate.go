@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 )
 
 var ErrTableFull = errors.New("flow table is full")

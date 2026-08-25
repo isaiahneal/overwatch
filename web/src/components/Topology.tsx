@@ -413,6 +413,22 @@ function ConversationInspector({
           <strong>{flow.sensor_id}</strong>
         </div>
       </div>
+      {flow.intelligence.length > 0 && (
+        <div className="inspector-intelligence" aria-label="Conversation traffic intelligence">
+          {flow.intelligence.map((classification) => (
+            <div
+              className={`inspector-intelligence-item ${classification.category}`}
+              key={`${classification.category}:${classification.service}:${classification.domain ?? ''}`}
+            >
+              <span>{classification.category.replace('-', ' ')}</span>
+              <strong>{classification.service}</strong>
+              <small>
+                {Math.round(classification.confidence * 100)}% confidence · {classification.basis}
+              </small>
+            </div>
+          ))}
+        </div>
+      )}
       <p className="inspector-note">
         <Info aria-hidden="true" /> This edge records endpoint metadata only. It does not imply that
         traffic passed through another displayed node.
@@ -599,7 +615,9 @@ function geoLabel(endpoint: FlowEndpoint): string {
     endpoint.geo.region,
     endpoint.geo.country_code ?? endpoint.geo.country,
   ].filter(Boolean);
-  if (parts.length > 0) return `${parts.join(', ')} · approximate`;
+  if (parts.length > 0) {
+    return `${parts.join(', ')} · approximate${endpoint.geo.country_watched ? ' · watched jurisdiction' : ''}`;
+  }
   return endpoint.geo.database_available ? 'Approximate location unavailable' : 'GeoIP unavailable';
 }
 

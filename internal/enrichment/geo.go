@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 	maxminddb "github.com/oschwald/maxminddb-golang/v2"
 )
 

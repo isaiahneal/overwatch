@@ -3,10 +3,10 @@ package main
 import (
 	"os"
 
-	"github.com/isaiahneal/overcast/internal/command"
+	"github.com/isaiahneal/overwatch/internal/command"
 )
 
 func main() {
-	args := command.WrapExecutableArgs(os.Args[1:], "sensor", "run")
+	args := command.WrapExecutableArgs(os.Args[1:], "server", "run")
 	os.Exit(command.Execute(args, command.Environment{Stdout: os.Stdout, Stderr: os.Stderr, Stdin: os.Stdin}))
 }

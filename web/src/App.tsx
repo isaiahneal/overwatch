@@ -115,8 +115,8 @@ export function App() {
             <i />
           </span>
           <span>
-            <strong>Overcast</strong>
-            <small>Overcast · v1.1.0</small>
+            <strong>Overwatch</strong>
+            <small>Overwatch · v1.1.0</small>
           </span>
           <button
             type="button"

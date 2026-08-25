@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 )
 
 const maximumAdapterEventBytes = 1 << 20

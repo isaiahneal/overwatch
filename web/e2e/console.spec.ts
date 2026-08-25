@@ -82,6 +82,12 @@ test('Network Field separates filters and keeps graph/list state coherent', asyn
 
   await page.getByRole('button', { name: 'List', exact: true }).click();
   await expect(page.getByRole('table', { name: 'All matching conversations' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Ad-tech traffic/ })).toContainText('1 flows');
+  await expect(page.getByRole('button', { name: /Messaging services/ })).toContainText('1 flows');
+  await page.getByRole('button', { name: /Messaging services/ }).click();
+  await expect(page.getByRole('button', { name: /Traffic: messaging/ })).toBeVisible();
+  await expect(page.getByText('iMessage', { exact: true }).first()).toBeVisible();
+  await page.getByRole('button', { name: /Traffic: messaging/ }).click();
   const firstConversation = page.locator('.conversation-row-main').first();
   await expect(firstConversation).toBeVisible();
   await firstConversation.click();

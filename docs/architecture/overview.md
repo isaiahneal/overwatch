@@ -1,8 +1,8 @@
-# Overcast architecture
+# Overwatch architecture
 
 ## Shape and boundaries
 
-Overcast is a Go-first modular monolith with one separately privileged sensor
+Overwatch is a Go-first modular monolith with one separately privileged sensor
 boundary. The control plane owns ingestion, identity, detections, discovery
 scheduling, retention, REST/SSE, and PostgreSQL access. React is a client of the
 same `/api/v1` used by the CLI; it has no parallel business logic or synthetic data
@@ -50,8 +50,9 @@ privileged sensor                         unprivileged control plane
 6. The identity resolver prefers sensor-scoped MAC evidence. A current IP may
    attribute an observation but never permanently merges two assets. Conflicts
    create explainable detections.
-7. Flow/service state, passive domain resolution, and the corresponding
-   behavioral detections commit in the same transaction as attribution.
+7. Flow/service state, passive domain resolution, privacy-preserving advertising
+   identifier sightings, and corresponding behavioral/policy detections commit
+   in the same transaction as attribution.
 8. The bounded event bus publishes a live invalidation. Slow SSE consumers are
    disconnected rather than growing memory.
 9. React Query refreshes the typed API view. The CLI queries the same data.
@@ -63,7 +64,7 @@ privileged sensor                         unprivileged control plane
    ranges before scheduling and expands at most the configured target maximum.
 3. The scheduler records the full validated target set, operator, profile,
    scanner version, effective safe options, and expected batch count.
-4. `scanner.Backend` executes the selected implementation. Overcast ships an
+4. `scanner.Backend` executes the selected implementation. Overwatch ships an
    Nmap backend, not an Nmap-shaped product API.
 5. Targets are divided into bounded batches. A small worker count runs processes
    with deadlines; target strings are argument-vector elements, never shell
@@ -101,8 +102,11 @@ Supported decoding in this release:
 - DHCP transaction metadata.
 - DNS question/type/response code and answer IP mappings, optionally
   domain-redacted.
+- Cleartext TLS SNI when one complete ClientHello is present in a captured TCP
+  segment, optionally domain-redacted; fragmented ClientHello and QUIC SNI are
+  not guessed.
 - mDNS and SSDP discovery classification.
-- QUIC-shaped UDP flows; full TLS/QUIC handshake extraction is deferred.
+- QUIC-shaped UDP flows; TLS reassembly and QUIC handshake extraction are deferred.
 
 Zeek conn JSON and Suricata EVE flow JSON adapters are version-attributed,
 unknown-field tolerant, size bounded, fixture/fuzz tested, Community Flow ID
@@ -118,7 +122,7 @@ per interval with a timed, output-capped `vmmap`. Coverage failures are durable
 sensor state rather than inferred success.
 
 Remote sensor gRPC/mTLS is not claimed in this alpha. The compatible v1
-protobuf and streaming service contract live in `proto/overcast/v1`; the
+protobuf and streaming service contract live in `proto/overwatch/v1`; the
 operational local-alpha transport is authenticated HTTP/JSON. Same-host Unix
 socket transport and enrollment certificates are alpha.2 work.
 
@@ -151,10 +155,11 @@ advisory-locked migrations are forward-only. `000001` creates the foundational
 model; `000002` preserves observed initiator/responder orientation separately
 from the canonical bidirectional key and backfills older rows as explicitly
 inferred; `000004` adds passive domain attribution, detection context, and
-host-monitor coverage without changing the immutable earlier migrations.
+host-monitor coverage without changing the immutable earlier migrations;
+`000005` adds one-way advertising-identifier sightings and retention indexes.
 
 High-volume tables have time/order indexes and explicit configured retention.
-Overcast does not yet claim production-scale time partitioning; introducing it
+Overwatch does not yet claim production-scale time partitioning; introducing it
 without representative load and a migration/rollback story would add risk.
 
 The retention job runs at control-plane startup and every 24 hours. It deletes
@@ -174,10 +179,12 @@ Implemented detectors:
 - IP address conflict.
 - New listening service.
 - Sensor packet-drop degradation.
+- Outbound destination country matches against the local operator watchlist.
 - Suspicious outbound port use.
 - Regular callback/beacon-like cadence.
 - Rapid remote destination fan-out.
 - Encoded-looking DNS names and DNS failure bursts.
+- One-way advertising-identifier movement across distinct device identities.
 - Host privilege mismatch and unusual executable location.
 - Persistence-path changes and suspicious executable memory mappings.
 
@@ -206,7 +213,9 @@ calm, and evidence-dense. Dashboard metrics are real queries and link into their
 underlying asset/flow/alert/scan views. The Network Field renders actual
 persisted endpoint conversations, preserves direction, weights paths by bytes,
 shows device-class icons and approximate public-IP geography, and provides a
-semantic tabular alternative. Its local MMDB lookup does not call a cloud API.
+semantic tabular alternative. Ad-tech, messaging, and watched-jurisdiction
+traffic is classified from narrow retained evidence and can be measured and
+filtered without payload retention. Its local MMDB lookup does not call a cloud API.
 
 The browser never calls fetch from scattered components: `web/src/lib/api.ts`
 is the typed boundary and React Query centralizes caching/invalidation. Error,

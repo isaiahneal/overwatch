@@ -1,9 +1,13 @@
 # Changelog
 
-All notable changes to Overcast are documented here.
+All notable changes to Overwatch are documented here.
 
 ## Unreleased
 
+- Completed the Overwatch identity migration across the Go module, binaries, environment variables, protobuf namespace, database/runtime defaults, deployment units, fixtures, documentation, and operator console.
+- Added a configurable watched-country egress rule backed only by the local GeoIP database, with approximate-location caveats and explicit CDN/VPN/proxy verification guidance.
+- Added filterable Network Field classifications and byte/flow totals for advertising, analytics/attribution, messaging, and watched-jurisdiction traffic using passive DNS, cleartext TLS SNI, ports, and provider infrastructure evidence.
+- Added privacy-preserving advertising-identifier movement correlation: ingestion rejects raw IDFA/GAID/AAID values and accepts only bounded SHA-256 fingerprints from an upstream privacy-aware adapter.
 - Made the HTTPS control plane listen on every IPv4 interface by default for trusted-LAN access, with persistent local certificate generation and local CLI/sensor trust.
 - Replaced phone-width desktop tables and topology crowding with readable asset and conversation cards, a condensed overview, larger touch targets, safe-area handling, and full-width mobile drawers.
 - Added passive DNS-to-IP attribution on external flow endpoints and threat-minded behavioral detections for callback cadence, destination fan-out, uncommon egress ports, encoded-looking DNS, and DNS failure bursts.
@@ -20,7 +24,7 @@ All notable changes to Overcast are documented here.
 - Consolidated semantic graphite UI tokens, removed decorative motion from traffic edges, added reduced-motion behavior and keyboard focus states, and raised shared metadata contrast to WCAG AA.
 - Expanded unit, PostgreSQL integration, desktop/mobile Playwright, accessibility, responsive-width, and visual evidence coverage.
 
-## 1.0.0-alpha.1 — Overcast — 2026-08-23
+## 1.0.0-alpha.1 — Overwatch — 2026-08-23
 
 - Breaking Go-first foundation replacing the unrecoverable 0.3.1 editable Python prototype.
 - Added normalized event contracts, PostgreSQL 18 migrations, idempotent ingestion, deterministic and reversible asset identity, bounded flow aggregation, explainable detections, retention jobs, REST/SSE APIs, authorized discovery, Go CLI, durable sensor spool, and Zeek/Suricata adapters.

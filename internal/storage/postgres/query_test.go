@@ -1,6 +1,10 @@
 package postgres
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/isaiahneal/overwatch/internal/config"
+)
 
 func TestFlowEndpointMarksOnlyMatchingLocalSensorAddressAsThisDevice(t *testing.T) {
 	store := &Store{
@@ -34,5 +38,13 @@ func TestFlowEndpointUsesObservedDomainForExternalAddress(t *testing.T) {
 	endpoint := store.flowEndpoint("sensor", "203.0.113.20", 443, endpointIdentity{}, []string{"updates.example.test"})
 	if endpoint.Name != "updates.example.test" || len(endpoint.Domains) != 1 || endpoint.Local {
 		t.Fatalf("endpoint=%#v", endpoint)
+	}
+}
+
+func TestConfigureThreatIntelligenceNormalizesCountryCodes(t *testing.T) {
+	store := &Store{}
+	store.ConfigureThreatIntelligence(config.ThreatIntelligence{WatchedCountryCodes: []string{"cn", " RU "}})
+	if !store.countryWatched("CN") || !store.countryWatched("ru") || store.countryWatched("US") {
+		t.Fatalf("watched countries=%#v", store.watchedCountries)
 	}
 }

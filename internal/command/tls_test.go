@@ -11,15 +11,15 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/isaiahneal/overcast/internal/config"
+	"github.com/isaiahneal/overwatch/internal/config"
 )
 
 func TestEnsureTLSCertificateCreatesReusableLocalCertificate(t *testing.T) {
 	directory := t.TempDir()
 	server := config.Default().Server
-	server.PublicBaseURL = "https://overcast.local:7842"
-	server.TLSCertificateFile = filepath.Join(directory, "overcast.crt")
-	server.TLSPrivateKeyFile = filepath.Join(directory, "overcast.key")
+	server.PublicBaseURL = "https://overwatch.local:7842"
+	server.TLSCertificateFile = filepath.Join(directory, "overwatch.crt")
+	server.TLSPrivateKeyFile = filepath.Join(directory, "overwatch.key")
 
 	generated, err := ensureTLSCertificate(server)
 	if err != nil {
@@ -39,7 +39,7 @@ func TestEnsureTLSCertificateCreatesReusableLocalCertificate(t *testing.T) {
 	if err := certificate.VerifyHostname("localhost"); err != nil {
 		t.Fatalf("certificate does not cover localhost: %v", err)
 	}
-	if err := certificate.VerifyHostname("overcast.local"); err != nil {
+	if err := certificate.VerifyHostname("overwatch.local"); err != nil {
 		t.Fatalf("certificate does not cover configured public hostname: %v", err)
 	}
 	if err := certificate.VerifyHostname(net.ParseIP("127.0.0.1").String()); err != nil {
@@ -65,8 +65,8 @@ func TestEnsureTLSCertificateCreatesReusableLocalCertificate(t *testing.T) {
 func TestControlPlaneHTTPClientTrustsGeneratedCertificate(t *testing.T) {
 	directory := t.TempDir()
 	cfg := config.Default()
-	cfg.Server.TLSCertificateFile = filepath.Join(directory, "overcast.crt")
-	cfg.Server.TLSPrivateKeyFile = filepath.Join(directory, "overcast.key")
+	cfg.Server.TLSCertificateFile = filepath.Join(directory, "overwatch.crt")
+	cfg.Server.TLSPrivateKeyFile = filepath.Join(directory, "overwatch.key")
 	if _, err := ensureTLSCertificate(cfg.Server); err != nil {
 		t.Fatal(err)
 	}

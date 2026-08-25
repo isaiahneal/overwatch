@@ -1,6 +1,6 @@
 # Installation
 
-Overcast is source-distributed alpha software. Run `doctor` before enabling
+Overwatch is source-distributed alpha software. Run `doctor` before enabling
 live capture so the intended interface and privilege boundary are explicit.
 
 ## Prerequisites
@@ -14,7 +14,7 @@ live capture so the intended interface and privilege boundary are explicit.
 
 ## Optional local geography database
 
-Overcast reads a local MaxMind-compatible city MMDB at
+Overwatch reads a local MaxMind-compatible city MMDB at
 `data/geoip/dbip-city-lite.mmdb` by default. Download the current DB-IP City
 Lite MMDB from the official DB-IP download page, verify the checksum published
 there, decompress it into that path, and retain the required DB-IP attribution.
@@ -28,7 +28,18 @@ enrichment:
 ```
 
 The server starts safely when the optional file is absent; external endpoints
-then show `GeoIP database unavailable` instead of guessing.
+then show `GeoIP database unavailable` instead of guessing, and watched-country
+matching stays inactive because there is no country evidence.
+
+The country list is explicit local policy:
+
+```yaml
+threat_intelligence:
+  watched_country_codes: ["CN", "HK", "MO", "CU", "IR", "KP", "RU"]
+```
+
+Use ISO 3166-1 alpha-2 codes. Empty the list to disable country policy matching;
+the `network.watched_country` detection rule can also be disabled independently.
 
 Bootstrap and verify:
 
@@ -42,28 +53,28 @@ export PGPASSWORD
 make db-up
 make migrate
 make build
-./bin/overcast --json doctor
+./bin/overwatch --json doctor
 ```
 
-Copy `overcast.example.yaml` to `overcast.yaml` only when changing defaults. Do
+Copy `overwatch.example.yaml` to `overwatch.yaml` only when changing defaults. Do
 not commit a real database URL or token. Configuration precedence is: built-in
-safe defaults, YAML (`--config`, then `OVERCAST_CONFIG`, then `./overcast.yaml`),
-specific `OVERCAST_*` overrides, and CLI command flags.
+safe defaults, YAML (`--config`, then `OVERWATCH_CONFIG`, then `./overwatch.yaml`),
+specific `OVERWATCH_*` overrides, and CLI command flags.
 
 ## HTTPS and trusted devices
 
-HTTPS is mandatory. On first server start, Overcast generates
-`data/tls/overcast.crt` and `data/tls/overcast.key` with `localhost`, loopback,
+HTTPS is mandatory. On first server start, Overwatch generates
+`data/tls/overwatch.crt` and `data/tls/overwatch.key` with `localhost`, loopback,
 the current hostname, and current interface addresses in the certificate. The
 private key is created with owner-only permissions and both files persist across
 restarts. The local CLI and sensor trust the configured certificate file.
 
 For warning-free phone and tablet access, either install the public
-`overcast.crt` as a trusted certificate on each operator device or replace the
+`overwatch.crt` as a trusted certificate on each operator device or replace the
 generated files with a certificate/key pair issued by a CA those devices
-already trust. Never copy or install `overcast.key` on a client. If the host's
+already trust. Never copy or install `overwatch.key` on a client. If the host's
 LAN address changes and the old address is embedded in the generated
-certificate, replace both generated files together and restart so Overcast can
+certificate, replace both generated files together and restart so Overwatch can
 generate a certificate for the current interfaces.
 
 ## macOS
@@ -72,8 +83,8 @@ The normal build supports fixtures and reports live capture as unavailable. To
 compile libpcap/BPF capture:
 
 ```bash
-CGO_ENABLED=1 go build -tags libpcap -o bin/overcast-sensor ./cmd/overcast-sensor
-./bin/overcast sensor status
+CGO_ENABLED=1 go build -tags libpcap -o bin/overwatch-sensor ./cmd/overwatch-sensor
+./bin/overwatch sensor status
 ```
 
 Apple ships libpcap; Command Line Tools provide headers/linking. Capturing an
@@ -81,9 +92,9 @@ interface normally requires root or an OS-specific packet-capture entitlement.
 For a one-time diagnostic:
 
 ```bash
-./bin/overcast sensor inspect-host
-sudo --preserve-env=OVERCAST_CONFIG,OVERCAST_SENSOR_TOKEN \
-  ./bin/overcast sensor run --interface en0
+./bin/overwatch sensor inspect-host
+sudo --preserve-env=OVERWATCH_CONFIG,OVERWATCH_SENSOR_TOKEN \
+  ./bin/overwatch sensor run --interface en0
 ```
 
 Host intelligence runs beside live interface capture when enabled. Use
@@ -102,8 +113,8 @@ and interface before copying. The server agent can run as the logged-in user;
 the capture daemon requires the privilege appropriate to the chosen interface.
 
 ```bash
-sudo cp deploy/launchd/com.overcast.server.plist /Library/LaunchDaemons/
-sudo launchctl bootstrap system /Library/LaunchDaemons/com.overcast.server.plist
+sudo cp deploy/launchd/com.overwatch.server.plist /Library/LaunchDaemons/
+sudo launchctl bootstrap system /Library/LaunchDaemons/com.overwatch.server.plist
 ```
 
 Do not load the sensor plist until the binary was built with `-tags libpcap`,
@@ -115,22 +126,22 @@ the service identity.
 Install libpcap development headers (`libpcap-dev` on Debian/Ubuntu), then:
 
 ```bash
-CGO_ENABLED=1 go build -tags libpcap -o bin/overcast-sensor ./cmd/overcast-sensor
-sudo install -m 0755 bin/overcast bin/overcast-sensor /usr/local/bin/
-sudo setcap cap_net_raw,cap_net_admin=eip /usr/local/bin/overcast-sensor
-getcap /usr/local/bin/overcast-sensor
+CGO_ENABLED=1 go build -tags libpcap -o bin/overwatch-sensor ./cmd/overwatch-sensor
+sudo install -m 0755 bin/overwatch bin/overwatch-sensor /usr/local/bin/
+sudo setcap cap_net_raw,cap_net_admin=eip /usr/local/bin/overwatch-sensor
+getcap /usr/local/bin/overwatch-sensor
 ```
 
-Run `overcast sensor status` as the final service user before enabling capture.
-The provided systemd units use separate `overcast` and `overcast-sensor`
+Run `overwatch sensor status` as the final service user before enabling capture.
+The provided systemd units use separate `overwatch` and `overwatch-sensor`
 identities, a narrow capability bounding set, read-only system paths, and
 dedicated writable state. Update `eth0`, config paths, users, and directories.
 
 ```bash
 sudo cp deploy/systemd/*.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now overcast-server.service
-sudo systemctl enable --now overcast-sensor.service
+sudo systemctl enable --now overwatch-server.service
+sudo systemctl enable --now overwatch-sensor.service
 ```
 
 Native AF_PACKET/eBPF capture is not implemented; Linux uses the generic
@@ -148,7 +159,7 @@ authentication:
     sensor-local: "sha256:<64 lowercase hex characters>"
 ```
 
-Provide the plaintext only to the sensor as `OVERCAST_SENSOR_TOKEN`. If no hash
+Provide the plaintext only to the sensor as `OVERWATCH_SENSOR_TOKEN`. If no hash
 matches the event's sensor ID, API ingestion is rejected; there is no anonymous
 sensor fallback or default credential. Remote sensors over untrusted links are
 unsupported until mTLS enrollment ships.

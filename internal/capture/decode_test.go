@@ -10,7 +10,7 @@ import (
 	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/layers"
 	"github.com/gopacket/gopacket/pcapgo"
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 )
 
 func TestDecodeTCPMetadataWithoutPayload(t *testing.T) {
@@ -33,9 +33,55 @@ func TestDecodeTCPMetadataWithoutPayload(t *testing.T) {
 	}
 }
 
+func TestDecodeTLSClientHelloRetainsOnlyRedactableServerName(t *testing.T) {
+	clientHello := tlsClientHelloFixture("identity.ess.apple.com")
+	ethernet := &layers.Ethernet{SrcMAC: []byte{2, 0, 0, 0, 0, 1}, DstMAC: []byte{2, 0, 0, 0, 0, 2}, EthernetType: layers.EthernetTypeIPv4}
+	ipv4 := &layers.IPv4{Version: 4, IHL: 5, TTL: 64, SrcIP: []byte{192, 168, 1, 10}, DstIP: []byte{17, 188, 20, 15}, Protocol: layers.IPProtocolTCP}
+	tcp := &layers.TCP{SrcPort: 51000, DstPort: 443, ACK: true, PSH: true}
+	if err := tcp.SetNetworkLayerForChecksum(ipv4); err != nil {
+		t.Fatal(err)
+	}
+	buffer := gopacket.NewSerializeBuffer()
+	if err := gopacket.SerializeLayers(buffer, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, ethernet, ipv4, tcp, gopacket.Payload(clientHello)); err != nil {
+		t.Fatal(err)
+	}
+	event, ok := Decode(buffer.Bytes(), time.Unix(1, 0), DecodeOptions{SensorID: "sensor", Interface: "en0"})
+	if !ok || event.Metadata["tls_server_name"] != "identity.ess.apple.com" || event.Metadata["application_protocol"] != "tls" {
+		t.Fatalf("TLS metadata=%#v", event.Metadata)
+	}
+	redacted, ok := Decode(buffer.Bytes(), time.Unix(1, 0), DecodeOptions{SensorID: "sensor", Interface: "en0", RedactDomains: true})
+	if !ok || !strings.HasPrefix(redacted.Metadata["tls_server_name"].(string), "sha256:") {
+		t.Fatalf("redacted TLS metadata=%#v", redacted.Metadata)
+	}
+	if _, retained := event.Metadata["payload"]; retained {
+		t.Fatal("TLS payload retained")
+	}
+}
+
+func tlsClientHelloFixture(serverName string) []byte {
+	name := []byte(serverName)
+	serverNameData := []byte{byte((len(name) + 3) >> 8), byte(len(name) + 3), 0, byte(len(name) >> 8), byte(len(name))}
+	serverNameData = append(serverNameData, name...)
+	serverNameExtension := []byte{0, 0, byte(len(serverNameData) >> 8), byte(len(serverNameData))}
+	serverNameExtension = append(serverNameExtension, serverNameData...)
+	extensions := []byte{byte(len(serverNameExtension) >> 8), byte(len(serverNameExtension))}
+	extensions = append(extensions, serverNameExtension...)
+	body := make([]byte, 0, 64+len(name))
+	body = append(body, 3, 3)
+	body = append(body, make([]byte, 32)...)
+	body = append(body, 0) // session ID length
+	body = append(body, 0, 2, 0x13, 0x01)
+	body = append(body, 1, 0) // compression methods
+	body = append(body, extensions...)
+	handshake := []byte{1, byte(len(body) >> 16), byte(len(body) >> 8), byte(len(body))}
+	handshake = append(handshake, body...)
+	record := []byte{22, 3, 1, byte(len(handshake) >> 8), byte(len(handshake))}
+	return append(record, handshake...)
+}
+
 func TestSyntheticDiscoveryFixture(t *testing.T) {
 	var protocols = map[string]int{}
-	stats, err := ReplayPCAP(filepath.Join("..", "..", "fixtures", "pcaps", "overcast-discovery.pcap"), DecodeOptions{SensorID: "sensor-fixture", Interface: "fixture0", IncludeDNS: true}, func(event contracts.Event) error {
+	stats, err := ReplayPCAP(filepath.Join("..", "..", "fixtures", "pcaps", "overwatch-discovery.pcap"), DecodeOptions{SensorID: "sensor-fixture", Interface: "fixture0", IncludeDNS: true}, func(event contracts.Event) error {
 		protocols[event.Transport]++
 		return nil
 	})
@@ -96,7 +142,7 @@ func TestClassifyDirectionTreatsDHCPBroadcastAsLocal(t *testing.T) {
 }
 
 func BenchmarkSyntheticPCAPReplay(b *testing.B) {
-	path := filepath.Join("..", "..", "fixtures", "pcaps", "overcast-discovery.pcap")
+	path := filepath.Join("..", "..", "fixtures", "pcaps", "overwatch-discovery.pcap")
 	b.ReportAllocs()
 	for index := 0; index < b.N; index++ {
 		if _, err := ReplayPCAP(path, DecodeOptions{SensorID: "sensor-benchmark", IncludeDNS: true}, func(contracts.Event) error { return nil }); err != nil {

@@ -1,7 +1,7 @@
 //go:build ignore
 
 // This program deterministically generates the legally safe synthetic PCAP
-// fixture used by Overcast tests and demos. Run from the repository root with:
+// fixture used by Overwatch tests and demos. Run from the repository root with:
 //
 //	go run fixtures/pcaps/generate.go
 package main
@@ -25,7 +25,7 @@ var (
 )
 
 func main() {
-	file, err := os.Create("fixtures/pcaps/overcast-discovery.pcap")
+	file, err := os.Create("fixtures/pcaps/overwatch-discovery.pcap")
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func main() {
 		arp(),
 		ipv6NeighborDiscovery(),
 		dhcp(),
-		dns(53000, 53, "overcast.test"),
+		dns(53000, 53, "overwatch.test"),
 		dns(5353, 5353, "studio-server.local"),
 		udp(54000, 1900, gopacket.Payload("M-SEARCH * HTTP/1.1\r\nST:ssdp:all\r\n\r\n")),
 		tcp(),

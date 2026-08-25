@@ -2,10 +2,11 @@ package postgres
 
 import (
 	"math"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 )
 
 func TestPeriodicitySeparatesBeaconCadenceFromIrregularTraffic(t *testing.T) {
@@ -44,5 +45,17 @@ func TestDNSTunnelHeuristicRequiresLengthAndEntropy(t *testing.T) {
 	}
 	if normalizeDomain("sha256:deadbeef") != "" {
 		t.Fatal("redacted domain must not become display attribution")
+	}
+}
+
+func TestRawAdvertisingIdentifiersAreRejectedAtStorageBoundary(t *testing.T) {
+	if !rawAdvertisingIdentifierPresent(map[string]any{"idfa": "00000000-0000-0000-0000-000000000000"}) {
+		t.Fatal("raw IDFA was not recognized")
+	}
+	if rawAdvertisingIdentifierPresent(map[string]any{"advertising_id_hashes": []any{map[string]any{"kind": "idfa", "hash": "sha256:abc"}}}) {
+		t.Fatal("hashed identifier envelope was treated as a raw identifier")
+	}
+	if !validAdvertisingIdentifier("gaid", "sha256:"+strings.Repeat("a", 64)) {
+		t.Fatal("valid advertising identifier hash was rejected")
 	}
 }

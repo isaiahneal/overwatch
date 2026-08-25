@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/isaiahneal/overcast/internal/config"
-	"github.com/isaiahneal/overcast/internal/ids"
+	"github.com/isaiahneal/overwatch/internal/config"
+	"github.com/isaiahneal/overwatch/internal/ids"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -28,6 +28,7 @@ func (s *Store) RunRetention(ctx context.Context, policy config.Retention, now t
 	}{
 		{"observations", "observed_at", result.Cutoffs["observations"]},
 		{"flows", "last_seen", result.Cutoffs["flows"]},
+		{"advertising_identifier_sightings", "last_seen", result.Cutoffs["observations"]},
 		{"audit_events", "occurred_at", result.Cutoffs["audit"]},
 		{"ingestion_failures", "quarantined_at", result.Cutoffs["observations"]},
 	}

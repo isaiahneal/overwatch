@@ -120,31 +120,45 @@ type IdentityAction struct {
 }
 
 type Flow struct {
-	ID                string       `json:"id"`
-	SensorID          string       `json:"sensor_id"`
-	Protocol          string       `json:"protocol"`
-	SourceIP          string       `json:"source_ip"`
-	SourcePort        uint16       `json:"source_port"`
-	DestinationIP     string       `json:"destination_ip"`
-	DestinationPort   uint16       `json:"destination_port"`
-	PacketsForward    uint64       `json:"packets_forward"`
-	PacketsReverse    uint64       `json:"packets_reverse"`
-	BytesForward      uint64       `json:"bytes_forward"`
-	BytesReverse      uint64       `json:"bytes_reverse"`
-	FirstSeen         time.Time    `json:"first_seen"`
-	LastSeen          time.Time    `json:"last_seen"`
-	Direction         string       `json:"direction"`
-	InitiatorIP       string       `json:"initiator_ip"`
-	InitiatorPort     uint16       `json:"initiator_port"`
-	ResponderIP       string       `json:"responder_ip"`
-	ResponderPort     uint16       `json:"responder_port"`
-	InitiatorPackets  uint64       `json:"initiator_packets"`
-	ResponderPackets  uint64       `json:"responder_packets"`
-	InitiatorBytes    uint64       `json:"initiator_bytes"`
-	ResponderBytes    uint64       `json:"responder_bytes"`
-	InitiatorInferred bool         `json:"initiator_inferred"`
-	Initiator         FlowEndpoint `json:"initiator"`
-	Responder         FlowEndpoint `json:"responder"`
+	ID                string                  `json:"id"`
+	SensorID          string                  `json:"sensor_id"`
+	Protocol          string                  `json:"protocol"`
+	SourceIP          string                  `json:"source_ip"`
+	SourcePort        uint16                  `json:"source_port"`
+	DestinationIP     string                  `json:"destination_ip"`
+	DestinationPort   uint16                  `json:"destination_port"`
+	PacketsForward    uint64                  `json:"packets_forward"`
+	PacketsReverse    uint64                  `json:"packets_reverse"`
+	BytesForward      uint64                  `json:"bytes_forward"`
+	BytesReverse      uint64                  `json:"bytes_reverse"`
+	FirstSeen         time.Time               `json:"first_seen"`
+	LastSeen          time.Time               `json:"last_seen"`
+	Direction         string                  `json:"direction"`
+	InitiatorIP       string                  `json:"initiator_ip"`
+	InitiatorPort     uint16                  `json:"initiator_port"`
+	ResponderIP       string                  `json:"responder_ip"`
+	ResponderPort     uint16                  `json:"responder_port"`
+	InitiatorPackets  uint64                  `json:"initiator_packets"`
+	ResponderPackets  uint64                  `json:"responder_packets"`
+	InitiatorBytes    uint64                  `json:"initiator_bytes"`
+	ResponderBytes    uint64                  `json:"responder_bytes"`
+	InitiatorInferred bool                    `json:"initiator_inferred"`
+	Initiator         FlowEndpoint            `json:"initiator"`
+	Responder         FlowEndpoint            `json:"responder"`
+	Intelligence      []TrafficClassification `json:"intelligence"`
+}
+
+// TrafficClassification is an evidence-backed application or policy label.
+// It deliberately describes observed infrastructure rather than packet
+// contents: encrypted application activity cannot be reconstructed from a
+// domain, address, or port alone.
+type TrafficClassification struct {
+	Category   string  `json:"category"`
+	Service    string  `json:"service"`
+	Provider   string  `json:"provider,omitempty"`
+	Domain     string  `json:"domain,omitempty"`
+	Confidence float64 `json:"confidence"`
+	Basis      string  `json:"basis"`
 }
 
 type FlowEndpoint struct {
@@ -172,6 +186,8 @@ type GeoLocation struct {
 	Approximate       bool    `json:"approximate"`
 	Source            string  `json:"source,omitempty"`
 	DatabaseAvailable bool    `json:"database_available"`
+	CountryWatched    bool    `json:"country_watched"`
+	WatchlistReason   string  `json:"watchlist_reason,omitempty"`
 }
 
 type NetworkSuggestion struct {

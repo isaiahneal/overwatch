@@ -1,0 +1,22 @@
+[Unit]
+Description=Overwatch privileged packet metadata sensor
+After=network-online.target overwatch-server.service
+
+[Service]
+Type=simple
+User=overwatch-sensor
+Group=overwatch-sensor
+Environment=OVERWATCH_CONFIG=/etc/overwatch/overwatch.yaml
+EnvironmentFile=-/etc/overwatch/sensor.env
+ExecStart=/usr/local/bin/overwatch sensor run --interface eth0
+AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/overwatch/spool
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

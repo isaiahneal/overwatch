@@ -130,7 +130,7 @@ export function SettingsPage() {
       <PageIntro
         eyebrow="Local-first controls"
         title="Privacy & retention"
-        detail="What Overcast does not collect is as important as what it observes."
+        detail="What Overwatch does not collect is as important as what it observes."
       />
       <section className="panel readiness-panel">
         <header>
@@ -174,7 +174,7 @@ export function SettingsPage() {
           <article className={sensors.data?.items.length ? 'ready' : ''}>
             <TerminalSquare aria-hidden="true" />
             <span>
-              <strong>Environment check</strong>Run overcast --json doctor before live capture
+              <strong>Environment check</strong>Run overwatch --json doctor before live capture
             </span>
           </article>
         </div>

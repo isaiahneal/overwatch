@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 )
 
 func TestReplayOrderCorruptionAndOverflow(t *testing.T) {

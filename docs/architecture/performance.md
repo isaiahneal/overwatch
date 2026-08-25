@@ -46,7 +46,7 @@ retention in an isolated schema in about 0.23 seconds on the development host.
 That timing is not published as an ingestion benchmark because Docker cache,
 connection setup, DDL, and test scheduling dominate it.
 
-Overcast reduces write frequency by aggregating packet metadata before transport,
+Overwatch reduces write frequency by aggregating packet metadata before transport,
 but the control plane currently commits one transaction per aggregate event.
 Prepared pgx protocols and indexes keep the path simple; a measured batch/COPY
 writer and partition strategy are alpha.2 work before high-rate claims.

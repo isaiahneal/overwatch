@@ -17,7 +17,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
-    console.error('Overcast console boundary', error, info.componentStack);
+    console.error('Overwatch console boundary', error, info.componentStack);
   }
 
   render(): ReactNode {

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/isaiahneal/overcast/internal/ids"
-	"github.com/isaiahneal/overcast/internal/storage"
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/internal/ids"
+	"github.com/isaiahneal/overwatch/internal/storage"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 	"github.com/jackc/pgx/v5"
 )
 

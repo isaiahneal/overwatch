@@ -11,20 +11,20 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/isaiahneal/overcast/internal/adapters"
-	"github.com/isaiahneal/overcast/internal/capture"
-	"github.com/isaiahneal/overcast/internal/config"
-	"github.com/isaiahneal/overcast/internal/events"
-	"github.com/isaiahneal/overcast/internal/flows"
-	"github.com/isaiahneal/overcast/internal/hostintel"
-	clientpackage "github.com/isaiahneal/overcast/internal/sensor"
-	"github.com/isaiahneal/overcast/internal/spool"
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/internal/adapters"
+	"github.com/isaiahneal/overwatch/internal/capture"
+	"github.com/isaiahneal/overwatch/internal/config"
+	"github.com/isaiahneal/overwatch/internal/events"
+	"github.com/isaiahneal/overwatch/internal/flows"
+	"github.com/isaiahneal/overwatch/internal/hostintel"
+	clientpackage "github.com/isaiahneal/overwatch/internal/sensor"
+	"github.com/isaiahneal/overwatch/internal/spool"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 )
 
 func runSensorCommand(parent context.Context, environment Environment, cfg config.Config, args []string, jsonOutput bool) int {
 	if len(args) == 0 {
-		return usageError(environment, "usage: overcast sensor <status|inspect-host|run>")
+		return usageError(environment, "usage: overwatch sensor <status|inspect-host|run>")
 	}
 	switch args[0] {
 	case "status":
@@ -65,7 +65,7 @@ func runSensorCommand(parent context.Context, environment Environment, cfg confi
 	case "run":
 		return runSensor(parent, environment, cfg, args[1:], jsonOutput)
 	default:
-		return usageError(environment, "usage: overcast sensor <status|inspect-host|run>")
+		return usageError(environment, "usage: overwatch sensor <status|inspect-host|run>")
 	}
 }
 
@@ -93,7 +93,7 @@ func runSensor(parent context.Context, environment Environment, cfg config.Confi
 		fmt.Fprintln(environment.Stderr, err)
 		return ExitUnavailable
 	}
-	client := clientpackage.Client{BaseURL: cfg.Sensor.ControlPlaneURL, Token: os.Getenv("OVERCAST_SENSOR_TOKEN"), HTTP: httpClient}
+	client := clientpackage.Client{BaseURL: cfg.Sensor.ControlPlaneURL, Token: os.Getenv("OVERWATCH_SENSOR_TOKEN"), HTTP: httpClient}
 	replayed, replayErr := sensorSpool.Replay(ctx, func(ctx context.Context, event contracts.Event) error {
 		return client.SendWithRetry(ctx, event, 2)
 	})

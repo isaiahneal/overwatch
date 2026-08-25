@@ -55,3 +55,19 @@ func TestDefaultIsValidAndRedactsDatabasePassword(t *testing.T) {
 		t.Fatal("host intelligence paths were not redacted")
 	}
 }
+
+func TestWatchedCountryCodesMustBeUniqueISOAlpha2(t *testing.T) {
+	cfg := Default()
+	cfg.ThreatIntelligence.WatchedCountryCodes = []string{"CN", "ru", "RUS"}
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "invalid ISO 3166-1") {
+		t.Fatalf("invalid country code validation err=%v", err)
+	}
+	cfg.ThreatIntelligence.WatchedCountryCodes = []string{"CN", "cn"}
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "duplicate code") {
+		t.Fatalf("duplicate country code validation err=%v", err)
+	}
+	cfg.ThreatIntelligence.WatchedCountryCodes = []string{}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("empty country watchlist should be valid: %v", err)
+	}
+}

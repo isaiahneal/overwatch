@@ -1,4 +1,4 @@
-module github.com/isaiahneal/overcast
+module github.com/isaiahneal/overwatch
 
 go 1.27.0
 

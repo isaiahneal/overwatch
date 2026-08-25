@@ -13,7 +13,7 @@ import (
 	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/layers"
 	"github.com/gopacket/gopacket/pcapgo"
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 )
 
 type DecodeOptions struct {
@@ -116,6 +116,10 @@ func Decode(data []byte, observedAt time.Time, options DecodeOptions) (contracts
 		event.Source.Port = uint16(tcp.SrcPort)
 		event.Destination.Port = uint16(tcp.DstPort)
 		event.TCPFlags = tcpFlags(tcp)
+		if serverName := tlsClientHelloServerName(tcp.Payload); serverName != "" {
+			event.Metadata["tls_server_name"] = privacyDomain(serverName, options.RedactDomains)
+			event.Metadata["application_protocol"] = "tls"
+		}
 	}
 	if udpLayer := packet.Layer(layers.LayerTypeUDP); udpLayer != nil {
 		udp := udpLayer.(*layers.UDP)
@@ -191,6 +195,96 @@ func Decode(data []byte, observedAt time.Time, options DecodeOptions) (contracts
 	}
 	event.Direction = classifyDirection(event.Source.IP, event.Destination.IP, options.LocalAddresses)
 	return event, true
+}
+
+// tlsClientHelloServerName extracts only the cleartext SNI from a complete TLS
+// ClientHello contained in one captured TCP segment. It never retains record
+// bytes and intentionally returns no guess for fragmented or malformed input.
+func tlsClientHelloServerName(payload []byte) string {
+	if len(payload) < 5 || payload[0] != 22 {
+		return ""
+	}
+	recordLength := int(payload[3])<<8 | int(payload[4])
+	if recordLength < 4 || recordLength > len(payload)-5 {
+		return ""
+	}
+	handshake := payload[5 : 5+recordLength]
+	if len(handshake) < 4 || handshake[0] != 1 {
+		return ""
+	}
+	handshakeLength := int(handshake[1])<<16 | int(handshake[2])<<8 | int(handshake[3])
+	if handshakeLength > len(handshake)-4 || handshakeLength < 34 {
+		return ""
+	}
+	body := handshake[4 : 4+handshakeLength]
+	offset := 34 // legacy version plus random
+	if offset >= len(body) {
+		return ""
+	}
+	sessionLength := int(body[offset])
+	offset++
+	if offset+sessionLength+2 > len(body) {
+		return ""
+	}
+	offset += sessionLength
+	cipherLength := int(body[offset])<<8 | int(body[offset+1])
+	offset += 2
+	if cipherLength < 2 || offset+cipherLength+1 > len(body) {
+		return ""
+	}
+	offset += cipherLength
+	compressionLength := int(body[offset])
+	offset++
+	if offset+compressionLength+2 > len(body) {
+		return ""
+	}
+	offset += compressionLength
+	extensionsLength := int(body[offset])<<8 | int(body[offset+1])
+	offset += 2
+	if extensionsLength > len(body)-offset {
+		return ""
+	}
+	end := offset + extensionsLength
+	for offset+4 <= end {
+		extensionType := int(body[offset])<<8 | int(body[offset+1])
+		extensionLength := int(body[offset+2])<<8 | int(body[offset+3])
+		offset += 4
+		if extensionLength > end-offset {
+			return ""
+		}
+		if extensionType == 0 {
+			return serverNameFromExtension(body[offset : offset+extensionLength])
+		}
+		offset += extensionLength
+	}
+	return ""
+}
+
+func serverNameFromExtension(extension []byte) string {
+	if len(extension) < 5 {
+		return ""
+	}
+	listLength := int(extension[0])<<8 | int(extension[1])
+	if listLength > len(extension)-2 {
+		return ""
+	}
+	for offset, end := 2, 2+listLength; offset+3 <= end; {
+		nameType := extension[offset]
+		nameLength := int(extension[offset+1])<<8 | int(extension[offset+2])
+		offset += 3
+		if nameLength == 0 || nameLength > end-offset {
+			return ""
+		}
+		if nameType == 0 {
+			name := string(extension[offset : offset+nameLength])
+			if strings.ContainsAny(name, "\x00 /\\") {
+				return ""
+			}
+			return name
+		}
+		offset += nameLength
+	}
+	return ""
 }
 
 func privacyDomain(value string, redact bool) string {

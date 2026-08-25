@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/isaiahneal/overcast/internal/events"
+	"github.com/isaiahneal/overwatch/internal/events"
 )
 
 func TestFixtureAdapters(t *testing.T) {

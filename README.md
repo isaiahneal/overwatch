@@ -1,14 +1,14 @@
-# Overcast
+# Overwatch
 
 **Version 1.1.0 — Operational Clarity**
 
-Overcast is a local-first network detection, asset-intelligence, and
+Overwatch is a local-first network detection, asset-intelligence, and
 observability platform for networks you own or are explicitly authorized to
 monitor. It resolves devices and remote domains from evidence, aggregates
 communication flows, watches bounded host metadata, tracks changes, performs
 bounded active discovery, and explains why each signal fired.
 
-Overcast remains a foundational release, not a production-readiness claim.
+Overwatch remains a foundational release, not a production-readiness claim.
 Remote sensor mTLS, native Linux AF_PACKET, high-volume table partitioning, and
 broader hardware capture acceptance remain explicit follow-up work.
 
@@ -17,13 +17,16 @@ broader hardware capture acceptance remain explicit follow-up work.
 - Which devices exist, and what evidence ties addresses and names together?
 - What is communicating, in which direction, and how much?
 - Which observed domain maps to a remote IP, and what evidence made that link?
+- Which outbound destinations match the locally configured country watchlist?
+- How much observed traffic maps to ad delivery, measurement/attribution, or messaging infrastructure?
+- Has the same one-way advertising-identifier fingerprint appeared across distinct device identities?
 - Do callback cadence, DNS shape, process privilege, persistence files, or
   executable memory mappings deserve investigation?
 - Which services and identities changed?
 - Which changes are operationally interesting and why?
 - What should the operator verify next?
 
-Overcast is not an exploit framework, stealth scanner, credential attack tool,
+Overwatch is not an exploit framework, stealth scanner, credential attack tool,
 internet-wide reconnaissance service, generic SIEM, or a decorative dashboard.
 Public scanning is denied by default. Packet payloads, credentials, and HTTP
 bodies are not retained.
@@ -48,7 +51,9 @@ The console preserves the observed initiator/responder direction for every
 conversation, maps passive DNS evidence onto public endpoints, resolves local
 device classes into recognizable icons, and uses
 an optional local MaxMind-compatible city database for approximate public-IP
-geography. No address is sent to a hosted geolocation API.
+geography. It classifies narrow ad-tech and messaging infrastructure matches
+and exposes their confidence/basis in the Network Field. No address is sent to
+a hosted geolocation or reputation API.
 
 ## Quick start on macOS
 
@@ -66,7 +71,7 @@ export PGPASSWORD
 make db-up
 make migrate
 make build
-./bin/overcast server run
+./bin/overwatch server run
 ```
 
 Open [https://127.0.0.1:7842](https://127.0.0.1:7842) on the host, or open
@@ -81,26 +86,26 @@ the console will populate only from observed evidence.
 ## Core commands
 
 ```bash
-overcast version
-overcast --json doctor
-overcast config validate
-overcast migrate status
-overcast server run
-overcast sensor status
-overcast sensor inspect-host
-overcast sensor run --host-only
+overwatch version
+overwatch --json doctor
+overwatch config validate
+overwatch migrate status
+overwatch server run
+overwatch sensor status
+overwatch sensor inspect-host
+overwatch sensor run --host-only
 # Configure a matching sensor token hash before API ingestion:
-export OVERCAST_SENSOR_TOKEN=...
-overcast sensor run --pcap /path/to/authorized-capture.pcap
-overcast sensor run --zeek /path/to/conn.log
-overcast sensor run --suricata /path/to/eve.json
-overcast scan run <authorized-private-cidr> --profile routine
-overcast assets list
-overcast flows list
-overcast alerts list
-overcast export assets
-overcast retention run --dry-run
-overcast completion zsh
+export OVERWATCH_SENSOR_TOKEN=...
+overwatch sensor run --pcap /path/to/authorized-capture.pcap
+overwatch sensor run --zeek /path/to/conn.log
+overwatch sensor run --suricata /path/to/eve.json
+overwatch scan run <authorized-private-cidr> --profile routine
+overwatch assets list
+overwatch flows list
+overwatch alerts list
+overwatch export assets
+overwatch retention run --dry-run
+overwatch completion zsh
 ```
 
 Global flags (`--config`, `--json`) precede the command. The CLI uses stable
@@ -109,7 +114,7 @@ unauthorized.
 
 ## Why PostgreSQL 18
 
-Overcast targets PostgreSQL **18.6**, the current stable 18 maintenance release,
+Overwatch targets PostgreSQL **18.6**, the current stable 18 maintenance release,
 instead of inheriting a PostgreSQL 16 default from older tooling. PostgreSQL 19
 is still a beta line, so it is not an appropriate durable-state default for this
 release. Compose pins the exact PostgreSQL 18.6 Alpine image digest and uses the
@@ -118,7 +123,7 @@ indexes, idempotency keys, and auditable migrations—no runtime `create_all()`.
 
 ## Discovery backend choice
 
-Overcast is not coupled to Nmap. `scanner.Backend` is the internal boundary;
+Overwatch is not coupled to Nmap. `scanner.Backend` is the internal boundary;
 Nmap is the current service/version enrichment implementation because its XML
 output and conservative probe controls are mature. The sensor already performs
 passive ARP, IPv6 Neighbor Discovery, DHCP, DNS, mDNS, SSDP, TCP, and UDP/QUIC-
@@ -143,13 +148,40 @@ and requires visible DB-IP attribution under its CC BY 4.0 license. Geography
 is approximate—especially for VPN, mobile, CDN, and anycast addresses—and never
 represents a device's exact physical location.
 
+`threat_intelligence.watched_country_codes` is a local operator policy. The
+default country-addressable entries follow the U.S. Commerce ICTS foreign-
+adversary determination: CN/HK/MO, CU, IR, KP, and RU. The Maduro regime is an
+entity-specific entry and is intentionally not converted into a country-wide
+Venezuela rule. Edit or empty this list for your own jurisdiction and risk
+model. A match is a review signal, never a maliciousness verdict. See
+[15 CFR 791.4](https://www.ecfr.gov/current/title-15/subtitle-B/chapter-VII/subchapter-E/part-791/subpart-A/section-791.4).
+
+## Application and privacy intelligence
+
+The packet sensor extracts a complete TLS ClientHello SNI when it appears in a
+single captured TCP segment, then discards the record bytes. Passive DNS,
+cleartext SNI, adapter server names, dedicated provider domains, and narrowly
+documented ports feed traffic labels. Exact Apple ESS domains can identify
+iMessage-supporting infrastructure; `*.push.apple.com` or TCP 5223 to Apple
+networks is labeled Apple Push because APNs also carries notifications for many
+other apps. Apple documents the shared hosts and ports in its
+[enterprise network guidance](https://support.apple.com/en-us/101555).
+
+Overwatch does not recover messages, ad contents, or identifiers from encrypted
+payloads. A privacy-aware upstream adapter may submit
+`metadata.advertising_id_hashes` with a supported kind and a one-way
+`sha256:<64 lowercase hex>` fingerprint. Raw IDFA, GAID, and AAID metadata is
+rejected at both validation and storage boundaries.
+
 ## Supported paths
 
 | Path | macOS | Linux | Evidence in this alpha |
 |---|---:|---:|---|
 | PCAP replay | Yes | Yes | Parser, ingestion, and browser E2E tested |
 | Zeek/Suricata JSON import | Yes | Yes | Fixture and fuzz tested |
-| Passive IP/domain attribution | Yes | Yes | DNS answers and endpoint evidence; optional domain redaction |
+| Passive IP/domain attribution | Yes | Yes | DNS answers, complete single-segment TLS SNI, and endpoint evidence; optional domain redaction |
+| Ad-tech/messaging classification | Yes | Yes | Narrow domain and infrastructure matches with confidence/basis; no payload inspection |
+| Advertising-ID movement | Adapter-assisted | Adapter-assisted | One-way fingerprints only; raw identifiers are rejected |
 | Host process/file monitoring | Yes | Yes | Bounded metadata and hash-only inspection; no arguments or file contents |
 | Executable memory mapping | Bounded sample | `/proc` maps | Platform-specific, partial coverage is explicit |
 | Live libpcap capture | Build tag | Build tag | Real macOS `en0` path accepted locally; other hosts remain environment-specific |
@@ -172,7 +204,7 @@ make build
 
 Tests require neither root nor a live network. `make integration` uses the local
 PostgreSQL container. The E2E suite resets and seeds a dedicated
-`overcast_e2e` schema that the operational server never reads, runs desktop and
+`overwatch_e2e` schema that the operational server never reads, runs desktop and
 Pixel-sized Chromium, checks Axe WCAG A/AA rules, exercises the asset evidence
 drawer, and fails on uncaught console errors.
 
@@ -210,8 +242,9 @@ Only scan networks you own or are explicitly authorized to assess.
 
 Maxine is the console's hardware and host-intelligence voice. Her deterministic
 reads correlate uncommon egress ports, callback periodicity, destination fan-out,
-encoded-looking DNS, DNS failures, unusual executable locations, persistence
-changes, privilege mismatches, and executable memory mappings. These are
+encoded-looking DNS, DNS failures, configured watched-country matches,
+privacy-preserving advertising-identifier movement, unusual executable
+locations, persistence changes, privilege mismatches, and executable memory mappings. These are
 hypotheses with confidence and competing explanations—not malware verdicts or
 threat-actor attribution. Nation-state-minded coverage means looking for quiet
 tradecraft as well as commodity indicators; it does not mean naming an actor

@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 )
 
 type Options struct {

@@ -1,11 +1,22 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowDownToLine, CirclePause, CirclePlay, List, Network, Search, X } from 'lucide-react';
+import {
+  ArrowDownToLine,
+  CirclePause,
+  CirclePlay,
+  Flag,
+  List,
+  MessageCircle,
+  Network,
+  Search,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 import { CopyValue } from '../components/CopyValue';
 import { DeviceIcon } from '../components/DeviceIcon';
 import { ThisDeviceBadge } from '../components/ThisDeviceBadge';
 import { Topology } from '../components/Topology';
-import type { Flow, FlowEndpoint } from '../lib/api';
+import type { Flow, FlowEndpoint, TrafficClassification } from '../lib/api';
 import { api, compactTime, exactTime, formatBytes } from '../lib/api';
 import { queryKeys } from '../lib/queries';
 import {
@@ -30,6 +41,7 @@ interface FlowsPageProps {
 }
 
 type NetworkView = 'graph' | 'list';
+type TrafficLens = 'all' | 'ad-tech' | 'messaging' | 'destination-risk';
 
 export function FlowsPage({ assetID, onClearAssetFilter, onSelectAsset }: FlowsPageProps) {
   const flows = useQuery({ queryKey: queryKeys.flows, queryFn: api.flows });
@@ -41,6 +53,7 @@ export function FlowsPage({ assetID, onClearAssetFilter, onSelectAsset }: FlowsP
   const [topN, setTopN] = useState(12);
   const [query, setQuery] = useState('');
   const [view, setView] = useState<NetworkView>('graph');
+  const [trafficLens, setTrafficLens] = useState<TrafficLens>('all');
   const [pausedSnapshot, setPausedSnapshot] = useState<Flow[]>();
   const [selectedID, setSelectedID] = useState<string>();
   const sourceItems = useMemo(
@@ -51,13 +64,18 @@ export function FlowsPage({ assetID, onClearAssetFilter, onSelectAsset }: FlowsP
     () => [...new Set((flows.data?.items ?? []).map((flow) => flow.protocol.toLowerCase()))].sort(),
     [flows.data?.items],
   );
-  const items = useMemo(
+  const baseItems = useMemo(
     () =>
       sourceItems.filter((flow) =>
         flowMatches(flow, { scope, protocols, direction, timeWindow, query, assetID }),
       ),
     [assetID, direction, protocols, query, scope, sourceItems, timeWindow],
   );
+  const items = useMemo(
+    () => baseItems.filter((flow) => trafficMatches(flow, trafficLens)),
+    [baseItems, trafficLens],
+  );
+  const intelligenceStats = useMemo(() => summarizeTrafficIntelligence(baseItems), [baseItems]);
   const rankedItems = useMemo(() => rankFlows(items, metric), [items, metric]);
   const visibleLinks = useMemo(
     () => busiestUniqueLinks(items, topN, metric).length,
@@ -215,7 +233,42 @@ export function FlowsPage({ assetID, onClearAssetFilter, onSelectAsset }: FlowsP
           </button>
         </div>
 
-        {(assetID || protocols.size > 0 || query || scope !== 'all' || direction !== 'all') && (
+        <div className="traffic-intelligence-strip" aria-label="Observed traffic intelligence">
+          <TrafficLensButton
+            active={trafficLens === 'ad-tech'}
+            icon={<ShieldCheck aria-hidden="true" />}
+            label="Ad-tech traffic"
+            detail={`${intelligenceStats.adTech.flows.toLocaleString()} flows · ${formatBytes(intelligenceStats.adTech.bytes)}`}
+            onClick={() => setTrafficLens((current) => (current === 'ad-tech' ? 'all' : 'ad-tech'))}
+          />
+          <TrafficLensButton
+            active={trafficLens === 'messaging'}
+            icon={<MessageCircle aria-hidden="true" />}
+            label="Messaging services"
+            detail={`${intelligenceStats.messaging.flows.toLocaleString()} flows · ${formatBytes(intelligenceStats.messaging.bytes)}`}
+            onClick={() =>
+              setTrafficLens((current) => (current === 'messaging' ? 'all' : 'messaging'))
+            }
+          />
+          <TrafficLensButton
+            active={trafficLens === 'destination-risk'}
+            icon={<Flag aria-hidden="true" />}
+            label="Watched jurisdictions"
+            detail={`${intelligenceStats.destinationRisk.flows.toLocaleString()} flows · ${formatBytes(intelligenceStats.destinationRisk.bytes)}`}
+            onClick={() =>
+              setTrafficLens((current) =>
+                current === 'destination-risk' ? 'all' : 'destination-risk',
+              )
+            }
+          />
+        </div>
+
+        {(assetID ||
+          protocols.size > 0 ||
+          query ||
+          scope !== 'all' ||
+          direction !== 'all' ||
+          trafficLens !== 'all') && (
           <div className="network-active-filters" aria-label="Active conversation filters">
             {assetID && (
               <button type="button" onClick={onClearAssetFilter}>
@@ -242,17 +295,31 @@ export function FlowsPage({ assetID, onClearAssetFilter, onSelectAsset }: FlowsP
                 Direction: {direction} <X aria-hidden="true" />
               </button>
             )}
+            {trafficLens !== 'all' && (
+              <button type="button" onClick={() => setTrafficLens('all')}>
+                Traffic: {trafficLensLabel(trafficLens)} <X aria-hidden="true" />
+              </button>
+            )}
           </div>
         )}
 
         <div className="network-summary" aria-live="polite">
           <span>
-            <b>{visibleLinks}</b> of {items.length.toLocaleString()} conversations shown in graph by{' '}
-            {metric === 'bytes'
-              ? 'observed bytes'
-              : metric === 'packets'
-                ? 'packet count'
-                : 'recency'}
+            {view === 'graph' ? (
+              <>
+                <b>{visibleLinks}</b> of {items.length.toLocaleString()} conversations shown in
+                graph by{' '}
+                {metric === 'bytes'
+                  ? 'observed bytes'
+                  : metric === 'packets'
+                    ? 'packet count'
+                    : 'recency'}
+              </>
+            ) : (
+              <>
+                <b>{items.length.toLocaleString()}</b> conversations in the current list
+              </>
+            )}
           </span>
           <span>
             <b>{formatBytes(externalBytes)}</b> external traffic
@@ -369,8 +436,11 @@ function ConversationList({
                 aria-expanded={selected}
                 onClick={() => onSelect(selected ? undefined : flow.id)}
               >
-                <span role="cell" className={`protocol-badge ${flow.protocol}`}>
-                  {flow.protocol.toUpperCase()}
+                <span role="cell" className="conversation-protocol-cell">
+                  <span className={`protocol-badge ${flow.protocol}`}>
+                    {flow.protocol.toUpperCase()}
+                  </span>
+                  <TrafficBadges intelligence={flow.intelligence} />
                 </span>
                 <EndpointSummary endpoint={flow.initiator} />
                 <EndpointSummary endpoint={flow.responder} />
@@ -419,6 +489,25 @@ function ConversationList({
                     <span>Capture direction</span>
                     <strong>{flow.direction || 'Unknown'}</strong>
                   </div>
+                  {flow.intelligence.length > 0 && (
+                    <div className="conversation-intelligence-detail">
+                      <span>Traffic intelligence</span>
+                      <div>
+                        {flow.intelligence.map((classification) => (
+                          <article
+                            key={`${classification.category}:${classification.service}:${classification.domain ?? ''}`}
+                          >
+                            <TrafficBadge classification={classification} />
+                            <strong>{classification.service}</strong>
+                            <small>
+                              {Math.round(classification.confidence * 100)}% ·{' '}
+                              {classification.basis}
+                            </small>
+                          </article>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   <p>
                     This is endpoint-to-endpoint metadata. Intermediate hops and NAT paths are not
                     represented.
@@ -463,10 +552,114 @@ function EndpointSummary({ endpoint }: { endpoint: FlowEndpoint }) {
         {!endpoint.local && endpoint.domains.length === 0 && (
           <small className="domain-evidence-missing">No observed DNS</small>
         )}
+        {endpoint.geo.country_watched && (
+          <small className="country-watch">
+            <Flag aria-hidden="true" /> {endpoint.geo.country ?? endpoint.geo.country_code} ·
+            watched
+          </small>
+        )}
         {endpoint.this_device && <ThisDeviceBadge compact />}
       </span>
     </span>
   );
+}
+
+function TrafficLensButton({
+  active,
+  icon,
+  label,
+  detail,
+  onClick,
+}: {
+  active: boolean;
+  icon: React.ReactNode;
+  label: string;
+  detail: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={active ? 'active' : ''}
+      aria-pressed={active}
+      onClick={onClick}
+    >
+      <span>{icon}</span>
+      <span>
+        <strong>{label}</strong>
+        <small>{detail}</small>
+      </span>
+    </button>
+  );
+}
+
+function TrafficBadges({ intelligence }: { intelligence: TrafficClassification[] }) {
+  if (intelligence.length === 0) return null;
+  return (
+    <span className="traffic-badges">
+      {intelligence.slice(0, 2).map((classification) => (
+        <TrafficBadge
+          classification={classification}
+          key={`${classification.category}:${classification.service}`}
+        />
+      ))}
+    </span>
+  );
+}
+
+function TrafficBadge({ classification }: { classification: TrafficClassification }) {
+  return (
+    <span
+      className={`traffic-badge ${classification.category}`}
+      title={`${classification.service}: ${classification.basis}`}
+    >
+      {classification.category === 'destination-risk'
+        ? 'Watched'
+        : classification.service === 'Apple Push Notifications'
+          ? 'Apple Push'
+          : classification.service}
+    </span>
+  );
+}
+
+function trafficMatches(flow: Flow, lens: TrafficLens): boolean {
+  if (lens === 'all') return true;
+  const categories = new Set<string>(flow.intelligence.map(({ category }) => category));
+  if (lens === 'ad-tech') {
+    return ['advertising', 'analytics', 'attribution'].some((category) => categories.has(category));
+  }
+  return categories.has(lens);
+}
+
+function summarizeTrafficIntelligence(flows: Flow[]) {
+  const result = {
+    adTech: { flows: 0, bytes: 0 },
+    messaging: { flows: 0, bytes: 0 },
+    destinationRisk: { flows: 0, bytes: 0 },
+  };
+  for (const flow of flows) {
+    const bytes = flowVolume(flow);
+    const categories = new Set<string>(flow.intelligence.map(({ category }) => category));
+    if (['advertising', 'analytics', 'attribution'].some((category) => categories.has(category))) {
+      result.adTech.flows++;
+      result.adTech.bytes += bytes;
+    }
+    if (categories.has('messaging')) {
+      result.messaging.flows++;
+      result.messaging.bytes += bytes;
+    }
+    if (categories.has('destination-risk')) {
+      result.destinationRisk.flows++;
+      result.destinationRisk.bytes += bytes;
+    }
+  }
+  return result;
+}
+
+function trafficLensLabel(lens: TrafficLens): string {
+  if (lens === 'ad-tech') return 'ad tech';
+  if (lens === 'destination-risk') return 'watched jurisdiction';
+  return lens;
 }
 
 function formatEndpoint(endpoint: FlowEndpoint): string {

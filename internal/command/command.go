@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/isaiahneal/overcast/internal/config"
-	"github.com/isaiahneal/overcast/internal/storage/postgres"
-	"github.com/isaiahneal/overcast/internal/version"
+	"github.com/isaiahneal/overwatch/internal/config"
+	"github.com/isaiahneal/overwatch/internal/storage/postgres"
+	"github.com/isaiahneal/overwatch/internal/version"
 )
 
 const (
@@ -40,9 +40,9 @@ func Execute(args []string, environment Environment) int {
 	if environment.Stdin == nil {
 		environment.Stdin = os.Stdin
 	}
-	global := flag.NewFlagSet("overcast", flag.ContinueOnError)
+	global := flag.NewFlagSet("overwatch", flag.ContinueOnError)
 	global.SetOutput(environment.Stderr)
-	configPath := global.String("config", "", "configuration file (default: OVERCAST_CONFIG, ./overcast.yaml, then safe built-ins)")
+	configPath := global.String("config", "", "configuration file (default: OVERWATCH_CONFIG, ./overwatch.yaml, then safe built-ins)")
 	jsonOutput := global.Bool("json", false, "emit stable JSON")
 	if err := global.Parse(args); err != nil {
 		return ExitUsage
@@ -64,7 +64,7 @@ func Execute(args []string, environment Environment) int {
 		if *jsonOutput {
 			writePrettyJSON(environment.Stdout, version.Current())
 		} else {
-			fmt.Fprintf(environment.Stdout, "Overcast %s (%s/%s, %s)\n", version.Version, version.Current().OS, version.Current().Arch, version.Current().GoVersion)
+			fmt.Fprintf(environment.Stdout, "Overwatch %s (%s/%s, %s)\n", version.Version, version.Current().OS, version.Current().Arch, version.Current().GoVersion)
 		}
 		return ExitOK
 	case "doctor":
@@ -78,7 +78,7 @@ func Execute(args []string, environment Environment) int {
 			}
 			return ExitOK
 		}
-		return usageError(environment, "usage: overcast config validate")
+		return usageError(environment, "usage: overwatch config validate")
 	case "migrate":
 		return runMigrate(ctx, environment, cfg, commandArgs, *jsonOutput)
 	case "server":
@@ -89,7 +89,7 @@ func Execute(args []string, environment Environment) int {
 			}
 			return ExitOK
 		}
-		return usageError(environment, "usage: overcast server run")
+		return usageError(environment, "usage: overwatch server run")
 	case "sensor":
 		return runSensorCommand(ctx, environment, cfg, commandArgs, *jsonOutput)
 	case "retention":
@@ -105,11 +105,11 @@ func Execute(args []string, environment Environment) int {
 
 func loadConfig(path string) (config.Config, error) {
 	if path == "" {
-		path = os.Getenv("OVERCAST_CONFIG")
+		path = os.Getenv("OVERWATCH_CONFIG")
 	}
 	if path == "" {
-		if _, err := os.Stat("overcast.yaml"); err == nil {
-			path = "overcast.yaml"
+		if _, err := os.Stat("overwatch.yaml"); err == nil {
+			path = "overwatch.yaml"
 		}
 	}
 	return config.Load(path)
@@ -117,7 +117,7 @@ func loadConfig(path string) (config.Config, error) {
 
 func runMigrate(ctx context.Context, environment Environment, cfg config.Config, args []string, jsonOutput bool) int {
 	if len(args) != 1 || (args[0] != "up" && args[0] != "status") {
-		return usageError(environment, "usage: overcast migrate <up|status>")
+		return usageError(environment, "usage: overwatch migrate <up|status>")
 	}
 	store, err := postgres.Open(ctx, cfg.Database)
 	if err != nil {
@@ -158,12 +158,12 @@ func writePrettyJSON(writer io.Writer, value any) {
 }
 
 func printHelp(writer io.Writer) {
-	fmt.Fprintln(writer, `Overcast 1.1.0
+	fmt.Fprintln(writer, `Overwatch 1.1.0
 
 Local-first network asset intelligence and observability for authorized networks.
 
 Usage:
-  overcast [--config path] [--json] <command>
+  overwatch [--config path] [--json] <command>
 
 Core:
   version                         Show exact build metadata

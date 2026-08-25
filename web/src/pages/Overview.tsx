@@ -59,7 +59,7 @@ export function Overview({
       <section className="welcome-band">
         <div>
           <div className="eyebrow with-icon">
-            <Sparkles aria-hidden="true" /> Overcast network intelligence
+            <Sparkles aria-hidden="true" /> Overwatch network intelligence
           </div>
           <h1>Your network, resolved.</h1>
           <p>
@@ -174,7 +174,7 @@ export function Overview({
             {alerts.length === 0 && (
               <EmptyLine
                 icon={ShieldCheck}
-                text="No open signals. Overcast will explain changes here."
+                text="No open signals. Overwatch will explain changes here."
               />
             )}
           </div>

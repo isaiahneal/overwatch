@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/isaiahneal/overcast/internal/discovery"
+	"github.com/isaiahneal/overwatch/internal/discovery"
 )
 
 const fixtureXML = `<?xml version="1.0"?><nmaprun scanner="nmap" version="7.99" args="safe"><host><status state="up"/><address addr="192.168.1.10" addrtype="ipv4"/><hostnames><hostname name="server.local"/></hostnames><ports><port protocol="tcp" portid="22"><state state="open"/><service name="ssh" product="OpenSSH" version="9.9" conf="10"/></port><port protocol="tcp" portid="23"><state state="closed"/></port></ports></host><runstats><finished errormsg="partial warning"/></runstats></nmaprun>`

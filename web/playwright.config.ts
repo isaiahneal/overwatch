@@ -14,7 +14,7 @@ export default defineConfig({
   },
   webServer: {
     command:
-      "cd .. && OVERCAST_DATABASE_URL='postgres://overcast@127.0.0.1:54329/overcast?sslmode=disable&search_path=overcast_e2e' OVERCAST_LISTEN_ADDRESS=127.0.0.1:7843 OVERCAST_PUBLIC_BASE_URL=https://127.0.0.1:7843 go run -tags e2e ./cmd/overcast-e2e",
+      "cd .. && OVERWATCH_DATABASE_URL='postgres://overwatch@127.0.0.1:54329/overwatch?sslmode=disable&search_path=overwatch_e2e' OVERWATCH_LISTEN_ADDRESS=127.0.0.1:7843 OVERWATCH_PUBLIC_BASE_URL=https://127.0.0.1:7843 go run -tags e2e ./cmd/overwatch-e2e",
     url: 'https://127.0.0.1:7843/healthz',
     ignoreHTTPSErrors: true,
     reuseExistingServer: false,

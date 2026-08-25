@@ -2,7 +2,7 @@ package version
 
 import "runtime"
 
-const Product = "Overcast"
+const Product = "Overwatch"
 
 var Version = "1.1.0"
 

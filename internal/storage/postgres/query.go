@@ -10,9 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/isaiahneal/overcast/internal/ids"
-	"github.com/isaiahneal/overcast/internal/storage"
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/internal/ids"
+	"github.com/isaiahneal/overwatch/internal/storage"
+	"github.com/isaiahneal/overwatch/internal/trafficintel"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -365,6 +366,7 @@ func (s *Store) hydrateFlowEndpoints(ctx context.Context, flows []contracts.Flow
 	for index := range flows {
 		flows[index].Initiator = s.flowEndpoint(flows[index].SensorID, flows[index].InitiatorIP, flows[index].InitiatorPort, identities[flows[index].InitiatorIP], domains[flows[index].SensorID+"\x00"+flows[index].InitiatorIP])
 		flows[index].Responder = s.flowEndpoint(flows[index].SensorID, flows[index].ResponderIP, flows[index].ResponderPort, identities[flows[index].ResponderIP], domains[flows[index].SensorID+"\x00"+flows[index].ResponderIP])
+		flows[index].Intelligence = s.classifyFlow(flows[index])
 	}
 	return nil
 }
@@ -401,7 +403,37 @@ func (s *Store) flowEndpoint(sensorID, address string, port uint16, identity end
 	} else {
 		endpoint.Geo = contracts.GeoLocation{Scope: "external", Approximate: true}
 	}
+	if s.countryWatched(endpoint.Geo.CountryCode) {
+		endpoint.Geo.CountryWatched = true
+		endpoint.Geo.WatchlistReason = "Matches the locally configured destination-country watchlist"
+	}
 	return endpoint
+}
+
+func (s *Store) classifyFlow(flow contracts.Flow) []contracts.TrafficClassification {
+	target := flow.Responder
+	if target.Local && !flow.Initiator.Local {
+		target = flow.Initiator
+	}
+	classified := trafficintel.Classify(trafficintel.Context{
+		Protocol: flow.Protocol, DestinationIP: target.IP, Port: target.Port,
+		Domains: target.Domains, Local: target.Local,
+	})
+	if target.Geo.CountryWatched {
+		country := target.Geo.Country
+		if country == "" {
+			country = target.Geo.CountryCode
+		}
+		classified = append(classified, contracts.TrafficClassification{
+			Category: "destination-risk", Service: "Watched jurisdiction", Provider: country,
+			Confidence: 0.88,
+			Basis:      "Approximate local GeoIP country code matches the configured watchlist; CDN, VPN, carrier, and anycast routing can mislead",
+		})
+	}
+	if classified == nil {
+		return []contracts.TrafficClassification{}
+	}
+	return classified
 }
 
 func (s *Store) ListAlerts(ctx context.Context, options storage.ListOptions) (contracts.Page[contracts.Alert], error) {

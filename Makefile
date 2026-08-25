@@ -16,10 +16,10 @@ db-down:
 	$(COMPOSE) down
 
 migrate:
-	$(GO) run ./cmd/overcast migrate up
+	$(GO) run ./cmd/overwatch migrate up
 
 dev: db-up
-	@echo "Run 'go run ./cmd/overcast server run' and 'cd web && npm run dev' in separate terminals."
+	@echo "Run 'go run ./cmd/overwatch server run' and 'cd web && npm run dev' in separate terminals."
 
 fmt:
 	gofmt -w $$(find cmd internal pkg migrations fixtures/pcaps -name '*.go' -type f)
@@ -40,10 +40,10 @@ lint:
 	cd web && $(NPM) run typecheck
 
 integration: db-up
-	OVERCAST_TEST_DATABASE_URL='postgres://overcast@127.0.0.1:54329/overcast?sslmode=disable' $(GO) test -count=1 -run TestMigrationAndIdempotentVerticalSlice ./internal/storage/postgres
+	OVERWATCH_TEST_DATABASE_URL='postgres://overwatch@127.0.0.1:54329/overwatch?sslmode=disable' $(GO) test -count=1 -run TestMigrationAndIdempotentVerticalSlice ./internal/storage/postgres
 
 proto:
-	protoc -I proto --descriptor_set_out=/tmp/overcast-proto.pb --include_imports proto/overcast/v1/events.proto
+	protoc -I proto --descriptor_set_out=/tmp/overwatch-proto.pb --include_imports proto/overwatch/v1/events.proto
 
 benchmark:
 	$(GO) test -run '^$$' -bench 'Benchmark(Aggregator|Aggregate|Synthetic)' -benchmem ./internal/flows ./internal/capture
@@ -60,9 +60,9 @@ e2e: db-up build
 
 build:
 	mkdir -p bin
-	$(GO) build -trimpath -ldflags "-X github.com/isaiahneal/overcast/internal/version.Version=$$(cat VERSION)" -o bin/overcast ./cmd/overcast
-	$(GO) build -trimpath -ldflags "-X github.com/isaiahneal/overcast/internal/version.Version=$$(cat VERSION)" -o bin/overcast-server ./cmd/overcast-server
-	$(GO) build -trimpath -ldflags "-X github.com/isaiahneal/overcast/internal/version.Version=$$(cat VERSION)" -o bin/overcast-sensor ./cmd/overcast-sensor
+	$(GO) build -trimpath -ldflags "-X github.com/isaiahneal/overwatch/internal/version.Version=$$(cat VERSION)" -o bin/overwatch ./cmd/overwatch
+	$(GO) build -trimpath -ldflags "-X github.com/isaiahneal/overwatch/internal/version.Version=$$(cat VERSION)" -o bin/overwatch-server ./cmd/overwatch-server
+	$(GO) build -trimpath -ldflags "-X github.com/isaiahneal/overwatch/internal/version.Version=$$(cat VERSION)" -o bin/overwatch-sensor ./cmd/overwatch-sensor
 	cd web && $(NPM) run build
 
 generate:

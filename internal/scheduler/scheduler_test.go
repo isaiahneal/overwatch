@@ -7,13 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/isaiahneal/overcast/internal/config"
-	"github.com/isaiahneal/overcast/internal/discovery"
-	"github.com/isaiahneal/overcast/internal/events"
-	"github.com/isaiahneal/overcast/internal/scanner"
-	"github.com/isaiahneal/overcast/internal/storage"
-	"github.com/isaiahneal/overcast/internal/telemetry"
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/internal/config"
+	"github.com/isaiahneal/overwatch/internal/discovery"
+	"github.com/isaiahneal/overwatch/internal/events"
+	"github.com/isaiahneal/overwatch/internal/scanner"
+	"github.com/isaiahneal/overwatch/internal/storage"
+	"github.com/isaiahneal/overwatch/internal/telemetry"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 )
 
 type fixtureBackend struct{}

@@ -10,12 +10,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/isaiahneal/overcast/internal/capture"
-	"github.com/isaiahneal/overcast/internal/config"
-	"github.com/isaiahneal/overcast/internal/discovery"
-	"github.com/isaiahneal/overcast/internal/scanner"
-	"github.com/isaiahneal/overcast/internal/spool"
-	"github.com/isaiahneal/overcast/internal/storage/postgres"
+	"github.com/isaiahneal/overwatch/internal/capture"
+	"github.com/isaiahneal/overwatch/internal/config"
+	"github.com/isaiahneal/overwatch/internal/discovery"
+	"github.com/isaiahneal/overwatch/internal/scanner"
+	"github.com/isaiahneal/overwatch/internal/spool"
+	"github.com/isaiahneal/overwatch/internal/storage/postgres"
 )
 
 type doctorCheck struct {
@@ -94,7 +94,7 @@ func runDoctor(parent context.Context, environment Environment, cfg config.Confi
 	}
 	listener, err := net.Listen("tcp", cfg.Server.ListenAddress)
 	if err != nil {
-		add("control_plane_port", "warn", "address is already in use; this is expected if Overcast is running")
+		add("control_plane_port", "warn", "address is already in use; this is expected if Overwatch is running")
 	} else {
 		_ = listener.Close()
 		add("control_plane_port", "pass", "available at "+cfg.Server.ListenAddress)

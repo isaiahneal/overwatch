@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/isaiahneal/overcast/internal/config"
-	"github.com/isaiahneal/overcast/internal/storage/postgres"
+	"github.com/isaiahneal/overwatch/internal/config"
+	"github.com/isaiahneal/overwatch/internal/storage/postgres"
 )
 
 func runRetention(ctx context.Context, environment Environment, cfg config.Config, args []string, jsonOutput bool) int {
@@ -15,7 +15,7 @@ func runRetention(ctx context.Context, environment Environment, cfg config.Confi
 	flags.SetOutput(environment.Stderr)
 	dryRun := flags.Bool("dry-run", false, "report eligible rows without deleting them")
 	if len(args) == 0 || args[0] != "run" || flags.Parse(args[1:]) != nil || flags.NArg() != 0 {
-		return usageError(environment, "usage: overcast retention run [--dry-run]")
+		return usageError(environment, "usage: overwatch retention run [--dry-run]")
 	}
 	store, err := postgres.Open(ctx, cfg.Database)
 	if err != nil {

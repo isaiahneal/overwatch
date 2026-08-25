@@ -18,7 +18,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/isaiahneal/overcast/internal/config"
+	"github.com/isaiahneal/overwatch/internal/config"
 )
 
 func ensureTLSCertificate(server config.Server) (bool, error) {
@@ -44,7 +44,7 @@ func ensureTLSCertificate(server config.Server) (bool, error) {
 	now := time.Now().UTC()
 	template := &x509.Certificate{
 		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: "Overcast local control plane", Organization: []string{"Overcast"}},
+		Subject:               pkix.Name{CommonName: "Overwatch local control plane", Organization: []string{"Overwatch"}},
 		NotBefore:             now.Add(-5 * time.Minute),
 		NotAfter:              now.AddDate(3, 0, 0),
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment | x509.KeyUsageCertSign,
@@ -116,7 +116,7 @@ func writePrivateFile(path string, data []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(cleanPath), 0o700); err != nil {
 		return fmt.Errorf("create TLS directory: %w", err)
 	}
-	temporary, err := os.CreateTemp(filepath.Dir(cleanPath), ".overcast-tls-*")
+	temporary, err := os.CreateTemp(filepath.Dir(cleanPath), ".overwatch-tls-*")
 	if err != nil {
 		return fmt.Errorf("create temporary TLS file: %w", err)
 	}

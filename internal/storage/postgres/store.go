@@ -6,17 +6,18 @@ import (
 	"net"
 	"strings"
 
-	"github.com/isaiahneal/overcast/internal/config"
-	"github.com/isaiahneal/overcast/internal/enrichment"
+	"github.com/isaiahneal/overwatch/internal/config"
+	"github.com/isaiahneal/overwatch/internal/enrichment"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Store struct {
-	pool           *pgxpool.Pool
-	detectionRules map[string]bool
-	geo            *enrichment.GeoResolver
-	localSensorID  string
-	localAddresses map[string]struct{}
+	pool             *pgxpool.Pool
+	detectionRules   map[string]bool
+	geo              *enrichment.GeoResolver
+	localSensorID    string
+	localAddresses   map[string]struct{}
+	watchedCountries map[string]struct{}
 }
 
 func Open(ctx context.Context, cfg config.Database) (*Store, error) {
@@ -90,6 +91,21 @@ func (s *Store) ConfigureGeoIP(path, source string) error {
 	}
 	s.geo = resolver
 	return nil
+}
+
+func (s *Store) ConfigureThreatIntelligence(cfg config.ThreatIntelligence) {
+	s.watchedCountries = make(map[string]struct{}, len(cfg.WatchedCountryCodes))
+	for _, rawCode := range cfg.WatchedCountryCodes {
+		code := strings.ToUpper(strings.TrimSpace(rawCode))
+		if len(code) == 2 {
+			s.watchedCountries[code] = struct{}{}
+		}
+	}
+}
+
+func (s *Store) countryWatched(code string) bool {
+	_, watched := s.watchedCountries[strings.ToUpper(strings.TrimSpace(code))]
+	return watched
 }
 
 func (s *Store) detectionEnabled(ruleID string) bool {

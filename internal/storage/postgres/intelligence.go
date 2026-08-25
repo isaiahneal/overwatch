@@ -13,8 +13,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/isaiahneal/overcast/internal/ids"
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/internal/ids"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -37,6 +37,12 @@ func ingestDomainEvidence(ctx context.Context, tx pgx.Tx, event contracts.Event)
 		return err
 	}
 	if err := record(event.Destination.IP, event.Destination.Hostname, valueOr(event.Observation, "endpoint"), 0.72); err != nil {
+		return err
+	}
+	if err := record(event.Destination.IP, metadataString(event.Metadata, "tls_server_name"), "tls-sni", 0.96); err != nil {
+		return err
+	}
+	if err := record(event.Destination.IP, metadataString(event.Metadata, "server_name"), "adapter-server-name", 0.9); err != nil {
 		return err
 	}
 	for _, resolution := range metadataObjects(event.Metadata, "dns_resolutions") {
@@ -119,19 +125,40 @@ func (s *Store) ingestNetworkIntelligence(ctx context.Context, tx pgx.Tx, event 
 		return "", nil
 	}
 	lastAlertID := ""
-	emit := func(ruleID, title, severity string, confidence float64, lens, why, recommendation, subject, dedup string, evidence []contracts.Evidence) error {
+	emitWithMetadata := func(ruleID, title, severity string, confidence float64, lens, why, recommendation, subject, dedup string, evidence []contracts.Evidence, details map[string]any) error {
 		if !s.detectionEnabled(ruleID) {
 			return nil
 		}
 		metadata := map[string]any{"analyst": "Maxine", "surface": "network", "threat_lens": lens, "subject": subject, "flow_id": flowID, "sensor_id": event.SensorID}
+		for key, value := range details {
+			metadata[key] = value
+		}
 		alertID, err := upsertDetectionWithMetadata(ctx, tx, ruleID, title, severity, confidence, assetID, why, recommendation, evidence, metadata, dedup, event.ObservedAt)
 		if err == nil {
 			lastAlertID = alertID
 		}
 		return err
 	}
+	emit := func(ruleID, title, severity string, confidence float64, lens, why, recommendation, subject, dedup string, evidence []contracts.Evidence) error {
+		return emitWithMetadata(ruleID, title, severity, confidence, lens, why, recommendation, subject, dedup, evidence, nil)
+	}
 
 	initiator, responder, outbound := networkRoles(event)
+	if outbound && s.geo != nil {
+		location := s.geo.Resolve(responder.IP)
+		if location.DatabaseAvailable && location.CountryCode != "" && s.countryWatched(location.CountryCode) {
+			country := location.Country
+			if country == "" {
+				country = location.CountryCode
+			}
+			why := fmt.Sprintf("%s initiated outbound traffic to %s (%s), which matches the locally configured destination-country watchlist. The country is an approximate registration/routing inference and is not evidence that the endpoint or traffic is malicious.", initiator.IP, country, location.CountryCode)
+			evidence := appendEvidence(event.Evidence, "local-geoip", fmt.Sprintf("%s resolved approximately to %s (%s) using %s", responder.IP, country, location.CountryCode, valueOr(location.Source, "the configured local GeoIP database")), 0.88)
+			details := map[string]any{"destination_ip": responder.IP, "country": country, "country_code": location.CountryCode, "geo_source": location.Source, "geo_approximate": true}
+			if err := emitWithMetadata("network.watched_country", "Outbound traffic to a watched jurisdiction", "medium", 0.88, "destination policy and geopolitical exposure", why, "Resolve the observed domain, identify the initiating process, verify whether a CDN, VPN, proxy, carrier, or expected vendor explains the route, and apply local policy before blocking.", responder.IP, "network.watched_country:"+event.SensorID+":"+initiator.IP+":"+location.CountryCode, evidence, details); err != nil {
+				return "", err
+			}
+		}
+	}
 	if outbound && suspiciousEgressPorts[responder.Port] {
 		why := fmt.Sprintf("%s initiated an outbound %s connection to %s:%d on a port frequently used by remote-access tooling, commodity payloads, or covert services. The port alone is not a verdict.", initiator.IP, strings.ToUpper(event.Transport), responder.IP, responder.Port)
 		evidence := appendEvidence(event.Evidence, "network-behavior", fmt.Sprintf("Outbound connection to uncommon remote port %d", responder.Port), 0.86)
@@ -181,6 +208,74 @@ func (s *Store) ingestNetworkIntelligence(ctx context.Context, tx pgx.Tx, event 
 		}
 	}
 	return lastAlertID, nil
+}
+
+func (s *Store) ingestAdvertisingIdentifiers(ctx context.Context, tx pgx.Tx, event contracts.Event, assetID, flowID string) (string, error) {
+	if event.Kind != contracts.EventNetworkObservation || event.Source.IP == "" {
+		return "", nil
+	}
+	items := metadataObjects(event.Metadata, "advertising_id_hashes")
+	if len(items) == 0 {
+		return "", nil
+	}
+	lastAlertID := ""
+	seen := map[string]bool{}
+	for _, item := range items {
+		kind := strings.ToLower(strings.TrimSpace(mapString(item, "kind")))
+		hash := strings.ToLower(strings.TrimSpace(mapString(item, "hash")))
+		if !validAdvertisingIdentifier(kind, hash) || seen[kind+"\x00"+hash] {
+			continue
+		}
+		seen[kind+"\x00"+hash] = true
+		domain := normalizeDomain(firstNonEmpty(mapString(item, "domain"), metadataString(event.Metadata, "tls_server_name"), event.Destination.Hostname))
+		source := firstNonEmpty(mapString(item, "source"), valueOr(event.Observation, "privacy-aware-adapter"))
+		if len(source) > 128 {
+			source = source[:128]
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO advertising_identifier_sightings(id,identifier_hash,kind,sensor_id,asset_id,source_address,remote_domain,source,first_seen,last_seen)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$9)
+			ON CONFLICT(identifier_hash,sensor_id,source_address,remote_domain) DO UPDATE SET last_seen=GREATEST(advertising_identifier_sightings.last_seen,EXCLUDED.last_seen),occurrence_count=advertising_identifier_sightings.occurrence_count+1,asset_id=COALESCE(advertising_identifier_sightings.asset_id,EXCLUDED.asset_id)`, ids.New(), hash, kind, event.SensorID, nullString(assetID), event.Source.IP, domain, source, event.ObservedAt)
+		if err != nil {
+			return "", fmt.Errorf("upsert advertising identifier sighting: %w", err)
+		}
+		var identities int
+		err = tx.QueryRow(ctx, `SELECT count(DISTINCT sensor_id || ':' || COALESCE(asset_id,'ip:' || host(source_address)))
+			FROM advertising_identifier_sightings WHERE identifier_hash=$1 AND last_seen >= $2::timestamptz-interval '30 days'`, hash, event.ObservedAt).Scan(&identities)
+		if err != nil {
+			return "", fmt.Errorf("count advertising identifier movement: %w", err)
+		}
+		if identities < 2 || !s.detectionEnabled("privacy.ad_identifier_movement") {
+			continue
+		}
+		fingerprint := hash
+		if len(fingerprint) > 19 {
+			fingerprint = fingerprint[:19] + "…"
+		}
+		why := fmt.Sprintf("The same one-way %s advertising identifier fingerprint was observed from %d distinct sensor/device identities within 30 days. This can reflect cross-app or cross-device tracking, a restored/shared profile, address reassignment, or adapter attribution error; Overwatch did not retain the raw identifier.", strings.ToUpper(kind), identities)
+		evidence := appendEvidence(event.Evidence, "advertising-identifier", fmt.Sprintf("Hashed %s fingerprint observed across %d identities", strings.ToUpper(kind), identities), 0.9)
+		metadata := map[string]any{"analyst": "Maxine", "surface": "privacy", "threat_lens": "cross-context advertising tracking or identifier reuse", "subject": fingerprint, "identifier_kind": kind, "identity_count": identities, "flow_id": flowID, "sensor_id": event.SensorID, "remote_domain": domain}
+		alertID, err := upsertDetectionWithMetadata(ctx, tx, "privacy.ad_identifier_movement", "Advertising identifier crossed device identities", "medium", 0.86, assetID, why, "Verify the upstream adapter and asset attribution, identify which apps contacted the associated ad-tech domain, and reset or restrict the advertising identifier if the movement is unexpected.", evidence, metadata, "privacy.ad_identifier_movement:"+hash, event.ObservedAt)
+		if err != nil {
+			return "", err
+		}
+		lastAlertID = alertID
+	}
+	return lastAlertID, nil
+}
+
+func validAdvertisingIdentifier(kind, hash string) bool {
+	if kind != "idfa" && kind != "gaid" && kind != "aaid" && kind != "advertising-id" {
+		return false
+	}
+	if len(hash) != len("sha256:")+64 || !strings.HasPrefix(hash, "sha256:") {
+		return false
+	}
+	for _, character := range hash[len("sha256:"):] {
+		if (character < '0' || character > '9') && (character < 'a' || character > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 var suspiciousEgressPorts = map[uint16]bool{1080: true, 1337: true, 4444: true, 5555: true, 6666: true, 6667: true, 9001: true, 9050: true, 31337: true}

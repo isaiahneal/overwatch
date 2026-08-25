@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/isaiahneal/overcast/internal/command"
+	"github.com/isaiahneal/overwatch/internal/command"
 )
 
 func main() {

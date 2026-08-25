@@ -20,8 +20,8 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/isaiahneal/overcast/internal/config"
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/internal/config"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 )
 
 func runAPICommand(ctx context.Context, environment Environment, cfg config.Config, command string, args []string, jsonOutput bool) int {
@@ -58,7 +58,7 @@ func runAPICommand(ctx context.Context, environment Environment, cfg config.Conf
 			flags.SetOutput(environment.Stderr)
 			reason := flags.String("reason", "", "required operator reason recorded in the audit log")
 			if err := flags.Parse(args[3:]); err != nil || *reason == "" {
-				return usageError(environment, "usage: overcast assets merge SOURCE_ID TARGET_ID --reason TEXT")
+				return usageError(environment, "usage: overwatch assets merge SOURCE_ID TARGET_ID --reason TEXT")
 			}
 			var action contracts.IdentityAction
 			body := map[string]string{"target_id": args[2], "actor": "local-operator", "reason": *reason}
@@ -73,7 +73,7 @@ func runAPICommand(ctx context.Context, environment Environment, cfg config.Conf
 			flags.SetOutput(environment.Stderr)
 			reason := flags.String("reason", "", "required operator reason recorded in the audit log")
 			if err := flags.Parse(args[2:]); err != nil || *reason == "" {
-				return usageError(environment, "usage: overcast assets split SOURCE_ID --reason TEXT")
+				return usageError(environment, "usage: overwatch assets split SOURCE_ID --reason TEXT")
 			}
 			var action contracts.IdentityAction
 			body := map[string]string{"actor": "local-operator", "reason": *reason}
@@ -83,10 +83,10 @@ func runAPICommand(ctx context.Context, environment Environment, cfg config.Conf
 			writePrettyJSON(environment.Stdout, action)
 			return ExitOK
 		}
-		return usageError(environment, "usage: overcast assets <list|show ID|merge SOURCE_ID TARGET_ID --reason TEXT|split SOURCE_ID --reason TEXT>")
+		return usageError(environment, "usage: overwatch assets <list|show ID|merge SOURCE_ID TARGET_ID --reason TEXT|split SOURCE_ID --reason TEXT>")
 	case "flows":
 		if len(args) != 1 || args[0] != "list" {
-			return usageError(environment, "usage: overcast flows list")
+			return usageError(environment, "usage: overwatch flows list")
 		}
 		var page contracts.Page[contracts.Flow]
 		if err := apiJSON(ctx, http.MethodGet, baseURL+"/api/v1/flows?limit=100", nil, &page); err != nil {
@@ -132,7 +132,7 @@ func runAlertsAPI(ctx context.Context, environment Environment, baseURL string, 
 	}
 	actions := map[string]string{"acknowledge": "acknowledge", "resolve": "resolve", "suppress": "suppress"}
 	if len(args) == 2 && actions[args[0]] != "" {
-		body := map[string]string{"actor": "local-operator", "reason": "Changed from Overcast CLI"}
+		body := map[string]string{"actor": "local-operator", "reason": "Changed from Overwatch CLI"}
 		var alert contracts.Alert
 		if err := apiJSON(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/alerts/%s/%s", baseURL, url.PathEscape(args[1]), actions[args[0]]), body, &alert); err != nil {
 			return printAPIError(environment, err)
@@ -144,7 +144,7 @@ func runAlertsAPI(ctx context.Context, environment Environment, baseURL string, 
 		}
 		return ExitOK
 	}
-	return usageError(environment, "usage: overcast alerts <list|tail|acknowledge ID|resolve ID|suppress ID>")
+	return usageError(environment, "usage: overwatch alerts <list|tail|acknowledge ID|resolve ID|suppress ID>")
 }
 
 func runScansAPI(ctx context.Context, environment Environment, baseURL string, args []string, jsonOutput bool) int {
@@ -192,12 +192,12 @@ func runScansAPI(ctx context.Context, environment Environment, baseURL string, a
 		}
 		return ExitOK
 	}
-	return usageError(environment, "usage: overcast scan <run CIDR [--profile routine]|list|cancel ID>")
+	return usageError(environment, "usage: overwatch scan <run CIDR [--profile routine]|list|cancel ID>")
 }
 
 func runExport(ctx context.Context, environment Environment, baseURL string, args []string) int {
 	if len(args) != 1 || (args[0] != "assets" && args[0] != "flows") {
-		return usageError(environment, "usage: overcast export <assets|flows>")
+		return usageError(environment, "usage: overwatch export <assets|flows>")
 	}
 	writer := csv.NewWriter(environment.Stdout)
 	if args[0] == "assets" {

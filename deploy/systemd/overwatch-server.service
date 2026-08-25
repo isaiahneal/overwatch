@@ -1,21 +1,21 @@
 [Unit]
-Description=Overcast local network intelligence control plane
+Description=Overwatch local network intelligence control plane
 After=network-online.target postgresql.service
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=overcast
-Group=overcast
-Environment=OVERCAST_CONFIG=/etc/overcast/overcast.yaml
-ExecStart=/usr/local/bin/overcast server run
+User=overwatch
+Group=overwatch
+Environment=OVERWATCH_CONFIG=/etc/overwatch/overwatch.yaml
+ExecStart=/usr/local/bin/overwatch server run
 Restart=on-failure
 RestartSec=5s
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/lib/overcast
+ReadWritePaths=/var/lib/overwatch
 
 [Install]
 WantedBy=multi-user.target

@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: Overcast API
+  title: Overwatch API
   version: 1.1.0
   description: Local-first network, endpoint, and host-behavior intelligence API.
 servers:
@@ -55,7 +55,7 @@ paths:
     get:
       operationId: listFlows
       responses:
-        "200": {description: Cursor-paginated flows with canonical counters, observed initiator/responder direction, asset identities, passive-DNS domain attribution, device classes, derived `this_device` endpoint markers, and approximate local GeoIP enrichment}
+        "200": {description: Cursor-paginated flows with canonical counters, observed initiator/responder direction, asset identities, passive-DNS/TLS-SNI domain attribution, device classes, derived `this_device` endpoint markers, approximate local GeoIP/watchlist enrichment, and evidence-backed traffic classifications}
   /discovery/suggestions:
     get:
       operationId: listDiscoverySuggestions

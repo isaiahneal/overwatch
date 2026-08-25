@@ -18,8 +18,9 @@ These are release boundaries, not hidden production claims.
    tuned COPY/batch writer.
 6. Deterministic detections cover new assets, IP conflicts, new services,
    sensor packet drops, suspicious egress ports, callback cadence, destination
-   fan-out, DNS shape/failures, privilege mismatches, suspicious executables,
-   persistence changes, and executable memory mappings. Per-asset learned
+   fan-out, DNS shape/failures, configured watched-country matches,
+   privacy-preserving advertising-identifier movement, privilege mismatches,
+   suspicious executables, persistence changes, and executable memory mappings. Per-asset learned
    baselines, allowlists, signer reputation, and actor attribution remain
    incomplete.
 7. Manual merge/split is reversible and audited through API/CLI, but candidate
@@ -33,6 +34,10 @@ These are release boundaries, not hidden production claims.
    in graph view. Operator-authored layouts, very-large-graph clustering, and
    active internet-hop route probes remain. GeoIP is approximate and can show
    registration locations for VPN, CDN, mobile, or anycast endpoints.
+   Application labels rely on retained DNS, complete single-segment TLS SNI,
+   adapter server names, or narrow port/infrastructure combinations. Encrypted
+   DNS, fragmented ClientHello, ECH, QUIC, relays, and shared APNs prevent full
+   or definitive iMessage/ad-tech identification.
 10. Arbitrary time-range deletion, per-asset erasure preview, external-IP
     anonymization, notifications, and provider-neutral AI execution are absent.
 11. OpenAPI is checked in and served but client/server code generation and a
@@ -43,5 +48,5 @@ These are release boundaries, not hidden production claims.
 13. Host inspection is intentionally bounded. macOS samples a small number of
     eligible processes with `vmmap`; Linux reads accessible `/proc` maps. OS
     permissions, protected processes, normal JIT regions, configured path caps,
-    and scan intervals create explicit visibility gaps. Overcast retains no
+    and scan intervals create explicit visibility gaps. Overwatch retains no
     process arguments or file contents.

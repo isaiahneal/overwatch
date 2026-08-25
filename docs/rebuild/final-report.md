@@ -1,17 +1,17 @@
-# Overcast engineering report
+# Overwatch engineering report
 
 ## Release outcome
 
-- Product: **Overcast**.
+- Product: **Overwatch**.
 - Version: **1.0.0-alpha.1**.
-- Product identity: **Overcast**.
+- Product identity: **Overwatch**.
 - Date: 2026-08-23.
 - Status: coherent, runnable foundational alpha; not production-ready.
 - Repository: a new local `main` branch with no remote configured. The final
   commit identity is included in the handoff rather than embedded in its own
   commit.
 
-Overcast establishes a working local-first network asset-intelligence and
+Overwatch establishes a working local-first network asset-intelligence and
 detection platform from an empty workspace. The deterministic packet and log
 paths normalize evidence, authenticate it, persist it to PostgreSQL, reconcile
 asset identity, aggregate flows, emit explainable detections, update the REST
@@ -145,7 +145,7 @@ boundary.
 
 ### Database and identity
 
-- One checksummed, advisory-locked Overcast migration for the normalized
+- One checksummed, advisory-locked Overwatch migration for the normalized
   domains: principals/enrollment, sensors, networks/scopes, assets/interfaces,
   MAC/IP/hostnames, vendors, services/fingerprints, observations, flows,
   DNS/protocol metadata, rules/baselines/detections/alerts, scans/batches/
@@ -192,7 +192,7 @@ boundary.
 
 ### CLI
 
-- One Go parser shared by `overcast`, `overcast-server`, and `overcast-sensor`.
+- One Go parser shared by `overwatch`, `overwatch-server`, and `overwatch-sensor`.
 - Version, machine-readable doctor, strict config validation, migration status/
   up, retention dry-run/run, server, sensor status/run, PCAP/Zeek/Suricata/live
   input, asset list/show/merge/split, flow list, alert list/
@@ -299,9 +299,9 @@ warnings or errors.
 | `make e2e` | 10/10 Playwright project tests passed: five scenarios on desktop and mobile; Axe A/AA clean; no browser console errors |
 | `make security` | `govulncheck` found no reachable vulnerabilities; npm audit found 0 vulnerabilities |
 | libpcap tagged test/build | Capture test passed; arm64 macOS sensor binary built; linker reported a harmless duplicate `-lpcap` warning |
-| `docker build` | Pass; image `sha256:9b3e815a201feaa30f5ccae29f92f162860f5fe8c20b8e9669d7ccaebca6ec67`, 41,019,661 bytes, user `overcast` |
-| PostgreSQL runtime | Healthy pinned `overcast-postgres-1` container; server reported 18.6; migration current=3, pending=0 |
-| `overcast doctor` | 10 pass, 2 warnings: fixture-only default capture build and intentionally stopped control plane; read-only spool check proven |
+| `docker build` | Pass; image `sha256:9b3e815a201feaa30f5ccae29f92f162860f5fe8c20b8e9669d7ccaebca6ec67`, 41,019,661 bytes, user `overwatch` |
+| PostgreSQL runtime | Healthy pinned `overwatch-postgres-1` container; server reported 18.6; migration current=3, pending=0 |
+| `overwatch doctor` | 10 pass, 2 warnings: fixture-only default capture build and intentionally stopped control plane; read-only spool check proven |
 | naming scan | Zero predecessor-brand or misspelled-brand matches outside ignored build/dependency output |
 | `git diff --check` | Pass |
 
@@ -343,16 +343,16 @@ kernel-buffer, database-saturation, or 10k-asset browser claim is inferred.
 ## Significant files
 
 - `VERSION`, `CHANGELOG.md`, `README.md`: release identity and operator entry.
-- `overcast.example.yaml`, `internal/config`: safe typed configuration.
-- `proto/overcast/v1/events.proto`, `pkg/contracts`: versioned event boundary.
-- `migrations/000001_overcast.sql`, `internal/storage/postgres`: schema,
+- `overwatch.example.yaml`, `internal/config`: safe typed configuration.
+- `proto/overwatch/v1/events.proto`, `pkg/contracts`: versioned event boundary.
+- `migrations/000001_overwatch.sql`, `internal/storage/postgres`: schema,
   migration, identity, ingestion, queries, retention, and integration coverage.
 - `internal/capture`, `internal/flows`, `internal/spool`, `internal/adapters`:
   sensor metadata path and failure handling.
 - `internal/scanner`, `internal/scheduler`, `internal/discovery`: authorized
   discovery and replaceable enrichment.
 - `internal/api`, `docs/api/openapi.yaml`: REST/SSE contract and hardening.
-- `internal/command`, `cmd/overcast*`: CLI and process entry points.
+- `internal/command`, `cmd/overwatch*`: CLI and process entry points.
 - `web/src`, `web/e2e`: polished typed console and browser acceptance.
 - `fixtures`: generated CC0 PCAP and bounded Nmap/Zeek/Suricata cases.
 - `Dockerfile`, `deploy`, `.github/workflows/ci.yml`, `Makefile`: build,
@@ -374,7 +374,7 @@ export PGPASSWORD
 make db-up
 make migrate
 make build
-./bin/overcast server run
+./bin/overwatch server run
 ```
 
 Open `https://127.0.0.1:7842`. A new database is empty by design; configure an
@@ -383,24 +383,24 @@ authenticated sensor to populate it with observed evidence.
 ## Run a real sensor
 
 First configure a matching SHA-256 token hash for the sensor ID and provide the
-plaintext token only to that process as `OVERCAST_SENSOR_TOKEN`.
+plaintext token only to that process as `OVERWATCH_SENSOR_TOKEN`.
 
 macOS:
 
 ```bash
-CGO_ENABLED=1 go build -tags libpcap -o bin/overcast-sensor ./cmd/overcast-sensor
-./bin/overcast sensor status
-sudo --preserve-env=OVERCAST_CONFIG,OVERCAST_SENSOR_TOKEN \
-  ./bin/overcast sensor run --interface en0
+CGO_ENABLED=1 go build -tags libpcap -o bin/overwatch-sensor ./cmd/overwatch-sensor
+./bin/overwatch sensor status
+sudo --preserve-env=OVERWATCH_CONFIG,OVERWATCH_SENSOR_TOKEN \
+  ./bin/overwatch sensor run --interface en0
 ```
 
 Linux:
 
 ```bash
-CGO_ENABLED=1 go build -tags libpcap -o bin/overcast-sensor ./cmd/overcast-sensor
-sudo setcap cap_net_raw,cap_net_admin=eip ./bin/overcast-sensor
-getcap ./bin/overcast-sensor
-./bin/overcast sensor run --interface eth0
+CGO_ENABLED=1 go build -tags libpcap -o bin/overwatch-sensor ./cmd/overwatch-sensor
+sudo setcap cap_net_raw,cap_net_admin=eip ./bin/overwatch-sensor
+getcap ./bin/overwatch-sensor
+./bin/overwatch sensor run --interface eth0
 ```
 
 Interface names and privileges are examples. Run doctor/status as the final

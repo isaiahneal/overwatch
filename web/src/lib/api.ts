@@ -60,6 +60,16 @@ export interface Flow {
   initiator_inferred: boolean;
   initiator: FlowEndpoint;
   responder: FlowEndpoint;
+  intelligence: TrafficClassification[];
+}
+
+export interface TrafficClassification {
+  category: 'advertising' | 'analytics' | 'attribution' | 'messaging' | 'destination-risk';
+  service: string;
+  provider?: string;
+  domain?: string;
+  confidence: number;
+  basis: string;
 }
 
 export interface FlowEndpoint {
@@ -87,6 +97,8 @@ export interface GeoLocation {
   approximate: boolean;
   source?: string;
   database_available: boolean;
+  country_watched: boolean;
+  watchlist_reason?: string;
 }
 
 export interface NetworkSuggestion {
@@ -118,6 +130,12 @@ export interface Alert {
     pid?: number;
     uid?: number;
     sensor_id?: string;
+    country?: string;
+    country_code?: string;
+    destination_ip?: string;
+    identifier_kind?: string;
+    identity_count?: number;
+    remote_domain?: string;
   };
 }
 
@@ -185,6 +203,7 @@ export interface PublicConfig {
     redact_domains: boolean;
   };
   ai: { enabled: boolean; provider: string; model: string };
+  threat_intelligence?: { watched_country_codes: string[] };
 }
 
 interface APIErrorBody {

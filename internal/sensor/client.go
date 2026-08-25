@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 )
 
 type Client struct {
@@ -23,7 +23,7 @@ type Client struct {
 
 func (client Client) Send(ctx context.Context, event contracts.Event) error {
 	if client.Token == "" {
-		return errors.New("OVERCAST_SENSOR_TOKEN is required; tokens are never defaulted")
+		return errors.New("OVERWATCH_SENSOR_TOKEN is required; tokens are never defaulted")
 	}
 	payload, err := json.Marshal(event)
 	if err != nil {

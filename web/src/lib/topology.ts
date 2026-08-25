@@ -115,6 +115,17 @@ export function flowMatches(flow: Flow, filters: FlowFilters, now = Date.now()):
     flow.protocol,
     flow.initiator_port,
     flow.responder_port,
+    ...(flow.intelligence ?? []).flatMap((classification) => [
+      classification.category,
+      classification.service,
+      classification.provider ?? '',
+      classification.domain ?? '',
+      classification.basis,
+    ]),
+    flow.initiator.geo.country,
+    flow.initiator.geo.country_code,
+    flow.responder.geo.country,
+    flow.responder.geo.country_code,
   ]
     .join(' ')
     .toLowerCase()

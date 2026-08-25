@@ -8,10 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 )
 
 var safeID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+var advertisingIdentifierHash = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 func Validate(event contracts.Event, now time.Time) error {
 	var problems []error
@@ -73,10 +74,55 @@ func Validate(event contracts.Event, now time.Time) error {
 	if len(event.Evidence) == 0 {
 		problems = append(problems, errors.New("at least one evidence item is required"))
 	}
+	if err := validateAdvertisingIdentifiers(event.Metadata); err != nil {
+		problems = append(problems, err)
+	}
 	for i, evidence := range event.Evidence {
 		if evidence.ID == "" || strings.TrimSpace(evidence.Source) == "" || evidence.Confidence < 0 || evidence.Confidence > 1 {
 			problems = append(problems, fmt.Errorf("evidence[%d] is invalid", i))
 		}
 	}
 	return errors.Join(problems...)
+}
+
+func validateAdvertisingIdentifiers(metadata map[string]any) error {
+	for _, key := range []string{"advertising_id", "idfa", "gaid", "aaid"} {
+		if value, exists := metadata[key]; exists && fmt.Sprint(value) != "" {
+			return fmt.Errorf("metadata.%s must not contain a raw advertising identifier; provide advertising_id_hashes with a sha256 value", key)
+		}
+	}
+	raw, exists := metadata["advertising_id_hashes"]
+	if !exists {
+		return nil
+	}
+	items, ok := raw.([]any)
+	if !ok {
+		if typed, typedOK := raw.([]map[string]any); typedOK {
+			items = make([]any, len(typed))
+			for index := range typed {
+				items[index] = typed[index]
+			}
+		} else {
+			return errors.New("metadata.advertising_id_hashes must be an array")
+		}
+	}
+	if len(items) > 16 {
+		return errors.New("metadata.advertising_id_hashes exceeds the 16-item limit")
+	}
+	allowedKinds := map[string]bool{"idfa": true, "gaid": true, "aaid": true, "advertising-id": true}
+	for index, rawItem := range items {
+		item, ok := rawItem.(map[string]any)
+		if !ok {
+			return fmt.Errorf("metadata.advertising_id_hashes[%d] must be an object", index)
+		}
+		kind, _ := item["kind"].(string)
+		hash, _ := item["hash"].(string)
+		if !allowedKinds[strings.ToLower(strings.TrimSpace(kind))] || !advertisingIdentifierHash.MatchString(strings.ToLower(strings.TrimSpace(hash))) {
+			return fmt.Errorf("metadata.advertising_id_hashes[%d] must contain a supported kind and sha256:<64 lowercase hex> hash", index)
+		}
+		if domain, _ := item["domain"].(string); len(domain) > 253 {
+			return fmt.Errorf("metadata.advertising_id_hashes[%d].domain exceeds 253 characters", index)
+		}
+	}
+	return nil
 }

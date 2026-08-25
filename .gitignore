@@ -11,7 +11,7 @@ web/node_modules/
 *.out
 *.prof
 *.test
-overcast.yaml
+overwatch.yaml
 data/
 tmp/
 research/analytics/.venv/

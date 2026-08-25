@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/isaiahneal/overcast/internal/discovery"
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/internal/discovery"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 )
 
 const (

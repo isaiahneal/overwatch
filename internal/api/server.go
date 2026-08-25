@@ -17,16 +17,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/isaiahneal/overcast/internal/auth"
-	"github.com/isaiahneal/overcast/internal/config"
-	"github.com/isaiahneal/overcast/internal/discovery"
-	"github.com/isaiahneal/overcast/internal/events"
-	"github.com/isaiahneal/overcast/internal/ids"
-	"github.com/isaiahneal/overcast/internal/scheduler"
-	"github.com/isaiahneal/overcast/internal/storage"
-	"github.com/isaiahneal/overcast/internal/telemetry"
-	"github.com/isaiahneal/overcast/internal/version"
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/internal/auth"
+	"github.com/isaiahneal/overwatch/internal/config"
+	"github.com/isaiahneal/overwatch/internal/discovery"
+	"github.com/isaiahneal/overwatch/internal/events"
+	"github.com/isaiahneal/overwatch/internal/ids"
+	"github.com/isaiahneal/overwatch/internal/scheduler"
+	"github.com/isaiahneal/overwatch/internal/storage"
+	"github.com/isaiahneal/overwatch/internal/telemetry"
+	"github.com/isaiahneal/overwatch/internal/version"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 )
 
 type Server struct {

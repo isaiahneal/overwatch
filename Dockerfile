@@ -10,15 +10,15 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/isaiahneal/overcast/internal/version.Version=1.1.0" -o /out/overcast-server ./cmd/overcast-server
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/isaiahneal/overwatch/internal/version.Version=1.1.0" -o /out/overwatch-server ./cmd/overwatch-server
 
 FROM alpine:3.23@sha256:fd791d74b68913cbb027c6546007b3f0d3bc45125f797758156952bc2d6daf40
-RUN apk add --no-cache ca-certificates nmap && addgroup -S overcast && adduser -S -G overcast overcast
+RUN apk add --no-cache ca-certificates nmap && addgroup -S overwatch && adduser -S -G overwatch overwatch
 WORKDIR /app
-COPY --from=go /out/overcast-server /usr/local/bin/overcast-server
+COPY --from=go /out/overwatch-server /usr/local/bin/overwatch-server
 COPY --from=web /src/web/dist ./web/dist
 COPY docs/api/openapi.yaml ./docs/api/openapi.yaml
-RUN mkdir -p /app/data/tls && chown -R overcast:overcast /app/data
-USER overcast
+RUN mkdir -p /app/data/tls && chown -R overwatch:overwatch /app/data
+USER overwatch
 EXPOSE 7842
-ENTRYPOINT ["/usr/local/bin/overcast-server"]
+ENTRYPOINT ["/usr/local/bin/overwatch-server"]

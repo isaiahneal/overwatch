@@ -4223,6 +4223,74 @@ button:disabled {
   align-items: end;
   background: #0d1218;
 }
+.traffic-intelligence-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--border-subtle);
+}
+.traffic-intelligence-strip > button {
+  min-width: 0;
+  min-height: 64px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border: 0;
+  background: #0d1218;
+  color: var(--text-normal);
+  cursor: pointer;
+  text-align: left;
+}
+.traffic-intelligence-strip > button:hover,
+.traffic-intelligence-strip > button.active {
+  background: #141b23;
+}
+.traffic-intelligence-strip > button.active {
+  box-shadow: inset 0 -2px 0 var(--item-selected);
+}
+.traffic-intelligence-strip > button > span:first-child {
+  width: 31px;
+  height: 31px;
+  flex: 0 0 31px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(120, 153, 223, 0.24);
+  border-radius: 8px;
+  background: rgba(120, 153, 223, 0.08);
+  color: #96ade2;
+}
+.traffic-intelligence-strip > button:first-child > span:first-child {
+  border-color: rgba(216, 173, 105, 0.25);
+  background: rgba(216, 173, 105, 0.08);
+  color: #d8ad69;
+}
+.traffic-intelligence-strip > button:last-child > span:first-child {
+  border-color: rgba(222, 116, 112, 0.27);
+  background: rgba(222, 116, 112, 0.08);
+  color: #e08a86;
+}
+.traffic-intelligence-strip svg {
+  width: 15px;
+}
+.traffic-intelligence-strip > button > span:last-child {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.traffic-intelligence-strip strong {
+  color: var(--text-strong);
+  font-size: 11px;
+}
+.traffic-intelligence-strip small {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .network-secondary-controls .flow-search {
   min-width: 260px;
   flex: 1 1 300px;
@@ -4669,6 +4737,45 @@ button:disabled {
   gap: 14px;
   padding: 0 16px;
 }
+.conversation-protocol-cell {
+  min-width: 0;
+  display: grid;
+  justify-items: start;
+  gap: 5px;
+}
+.traffic-badges {
+  max-width: 100%;
+  display: grid;
+  justify-items: start;
+  gap: 3px;
+}
+.traffic-badge {
+  max-width: 100%;
+  display: inline-block;
+  padding: 2px 5px;
+  overflow: hidden;
+  border: 1px solid rgba(120, 153, 223, 0.24);
+  border-radius: 4px;
+  background: rgba(120, 153, 223, 0.08);
+  color: #aebfe8;
+  font-size: 8px;
+  font-weight: 750;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.traffic-badge.advertising,
+.traffic-badge.analytics,
+.traffic-badge.attribution {
+  border-color: rgba(216, 173, 105, 0.28);
+  background: rgba(216, 173, 105, 0.08);
+  color: #e0bb80;
+}
+.traffic-badge.destination-risk {
+  border-color: rgba(222, 116, 112, 0.3);
+  background: rgba(222, 116, 112, 0.08);
+  color: #eba09c;
+}
 .conversation-table-head {
   height: 38px;
   border-bottom: 1px solid var(--border-subtle);
@@ -4716,6 +4823,16 @@ button:disabled {
 .domain-evidence-missing {
   color: #6e7888;
   font-size: 8px;
+}
+.country-watch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #e59a96;
+  font-size: 8px;
+}
+.country-watch svg {
+  width: 9px;
 }
 .conversation-endpoint strong {
   color: var(--text-strong);
@@ -4772,6 +4889,71 @@ button:disabled {
 .conversation-row-detail > p,
 .conversation-detail-actions {
   grid-column: 1 / 4;
+}
+.conversation-row-detail > .conversation-intelligence-detail {
+  grid-column: 1 / 4;
+  gap: 7px;
+}
+.conversation-intelligence-detail > div {
+  display: grid;
+  gap: 6px;
+}
+.conversation-intelligence-detail article {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(100px, 0.35fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.conversation-intelligence-detail article strong {
+  color: var(--text-strong);
+  font-size: 10px;
+}
+.conversation-intelligence-detail article small {
+  color: var(--text-muted);
+  font-size: 9px;
+  line-height: 1.4;
+}
+.inspector-intelligence {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.inspector-intelligence-item {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  padding: 9px;
+  border: 1px solid rgba(120, 153, 223, 0.2);
+  border-radius: 7px;
+  background: rgba(120, 153, 223, 0.045);
+}
+.inspector-intelligence-item.advertising,
+.inspector-intelligence-item.analytics,
+.inspector-intelligence-item.attribution {
+  border-color: rgba(216, 173, 105, 0.22);
+  background: rgba(216, 173, 105, 0.04);
+}
+.inspector-intelligence-item.destination-risk {
+  border-color: rgba(222, 116, 112, 0.24);
+  background: rgba(222, 116, 112, 0.04);
+}
+.inspector-intelligence-item > span {
+  color: var(--text-muted);
+  font-size: 8px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.inspector-intelligence-item strong {
+  color: var(--text-strong);
+  font-size: 11px;
+}
+.inspector-intelligence-item small {
+  color: var(--text-muted);
+  font-size: 9px;
+  line-height: 1.45;
 }
 .conversation-row-detail > p {
   margin: 2px 0;
@@ -4837,6 +5019,12 @@ button:disabled {
 }
 
 @media (max-width: 740px) {
+  .traffic-intelligence-strip {
+    grid-template-columns: 1fr;
+  }
+  .traffic-intelligence-strip > button {
+    min-height: 58px;
+  }
   .page-container {
     padding: 20px 14px 36px;
   }
@@ -5398,6 +5586,12 @@ button:disabled {
 }
 
 @media (max-width: 520px) {
+  .inspector-intelligence {
+    grid-template-columns: 1fr;
+  }
+  .conversation-intelligence-detail article {
+    grid-template-columns: 1fr;
+  }
   .topology-panel .field-column-label.context,
   .topology-panel .field-column-label.special {
     display: none;
@@ -5589,7 +5783,7 @@ button:disabled {
     gap: 8px 12px;
     padding: 14px;
   }
-  .conversation-row-main > .protocol-badge {
+  .conversation-row-main > .conversation-protocol-cell {
     grid-column: 1;
     grid-row: 1;
   }
@@ -5618,7 +5812,8 @@ button:disabled {
     padding: 14px;
   }
   .conversation-row-detail > p,
-  .conversation-detail-actions {
+  .conversation-detail-actions,
+  .conversation-row-detail > .conversation-intelligence-detail {
     grid-column: 1;
   }
 

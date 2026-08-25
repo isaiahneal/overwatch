@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/isaiahneal/overcast/pkg/contracts"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 )
 
 var ErrNotFound = errors.New("not found")

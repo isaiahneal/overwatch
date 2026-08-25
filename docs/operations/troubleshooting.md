@@ -3,10 +3,10 @@
 Start with:
 
 ```bash
-overcast --json doctor
-overcast sensor status
+overwatch --json doctor
+overwatch sensor status
 docker compose -f deploy/compose/compose.yaml ps
-overcast migrate status
+overwatch migrate status
 ```
 
 `doctor` is read-only. It checks platform, typed/redacted config, capture
@@ -20,7 +20,7 @@ If the API returns `web_unavailable`, build the frontend:
 
 ```bash
 cd web && npm ci && npm run build
-cd .. && go run ./cmd/overcast server run
+cd .. && go run ./cmd/overwatch server run
 ```
 
 Check `/healthz`, then `/readyz`. Health proves process liveness; readiness also
@@ -29,16 +29,16 @@ queries PostgreSQL.
 ## Browser reports an HTTPS certificate warning
 
 The first server start creates a local certificate in `data/tls`. Trust only the
-public `overcast.crt` on operator devices, or configure a certificate/key pair
+public `overwatch.crt` on operator devices, or configure a certificate/key pair
 issued by a CA those devices already trust. Never distribute the private
-`overcast.key`. A hostname or LAN-address mismatch means the host identity
+`overwatch.key`. A hostname or LAN-address mismatch means the host identity
 changed after generation; replace both generated files together and restart to
 generate current subject alternative names.
 
 ## PostgreSQL connection fails
 
 - Confirm the container is healthy and port 54329 is not occupied.
-- Compare `OVERCAST_DATABASE_URL` with the redacted effective config.
+- Compare `OVERWATCH_DATABASE_URL` with the redacted effective config.
 - Do not use the host's unrelated PostgreSQL 16 client/server as evidence that
   the container database is version 18; query the connected server.
 - Never delete the named volume as a first troubleshooting step.
