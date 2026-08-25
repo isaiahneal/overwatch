@@ -1,6 +1,7 @@
 package spool
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -71,6 +72,68 @@ func TestReplayStopsOnSendFailure(t *testing.T) {
 	stats, _ := spool.Stats()
 	if stats.Events != 1 {
 		t.Fatal("failed event was not retained")
+	}
+}
+
+func TestReplayReconcilesSmallQueueWhenDirectoryTimestampIsUnchanged(t *testing.T) {
+	directory := t.TempDir()
+	sensorSpool, err := Open(directory, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cachedModTime := sensorSpool.directoryModTime
+	event := validSpoolEvent("same-timestamp-injection")
+	data, err := json.Marshal(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "000-injected.json"), append(data, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(directory, cachedModTime, cachedModTime); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().Equal(cachedModTime) {
+		t.Fatalf("restored directory modtime=%v want=%v", info.ModTime(), cachedModTime)
+	}
+	var delivered []string
+	count, err := sensorSpool.Replay(context.Background(), func(_ context.Context, event contracts.Event) error {
+		delivered = append(delivered, event.EventID)
+		return nil
+	})
+	if err != nil || count != 1 || !slices.Equal(delivered, []string{event.EventID}) {
+		t.Fatalf("same-timestamp replay count=%d deliveries=%v err=%v", count, delivered, err)
+	}
+}
+
+func TestReplayDoesNotEagerlyRescanManyNonEventEntries(t *testing.T) {
+	directory := t.TempDir()
+	for index := 0; index < eagerReplayReconcileEvents+2; index++ {
+		path := filepath.Join(directory, fmt.Sprintf("retained-%03d.txt", index))
+		if err := os.WriteFile(path, []byte("retained"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sensorSpool, err := Open(directory, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reconciliationsBeforeReplay := sensorSpool.reconciliations
+	for attempt := 0; attempt < 10; attempt++ {
+		count, replayErr := sensorSpool.Replay(context.Background(), func(context.Context, contracts.Event) error {
+			t.Fatal("non-event root entry was delivered")
+			return nil
+		})
+		if replayErr != nil || count != 0 {
+			t.Fatalf("attempt=%d count=%d err=%v", attempt, count, replayErr)
+		}
+	}
+	if sensorSpool.reconciliations != reconciliationsBeforeReplay {
+		t.Fatalf("replay added %d full scans for a physically large root", sensorSpool.reconciliations-reconciliationsBeforeReplay)
 	}
 }
 
@@ -380,10 +443,11 @@ func TestRemoveSpoolRecordPreservesIdentityMismatchForReplay(t *testing.T) {
 	if err := os.WriteFile(path, []byte("original"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	expected, err := os.Lstat(path)
+	file, expected, err := openSpoolRecord(path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer file.Close()
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
@@ -400,6 +464,92 @@ func TestRemoveSpoolRecordPreservesIdentityMismatchForReplay(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(directory, entries[0].Name()))
 	if err != nil || string(data) != "replacement" {
 		t.Fatalf("preserved replacement=%q err=%v", data, err)
+	}
+}
+
+func TestReplayPinsOriginalDescriptorUntilReplacementCheck(t *testing.T) {
+	directory := t.TempDir()
+	sensorSpool, err := Open(directory, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sensorSpool.Enqueue(validSpoolEvent("descriptor-pinning")); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var path string
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".json") {
+			path = filepath.Join(directory, entry.Name())
+			break
+		}
+	}
+	if path == "" {
+		t.Fatal("queued spool record was not found")
+	}
+	var opened *os.File
+	sensorSpool.openRecord = func(path string) (*os.File, os.FileInfo, error) {
+		file, info, openErr := openSpoolRecord(path)
+		opened = file
+		return file, info, openErr
+	}
+	replacementEvent := validSpoolEvent("descriptor-replacement")
+	replacement, err := json.Marshal(replacementEvent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement = append(replacement, '\n')
+	var firstDelivered []string
+	count, err := sensorSpool.Replay(context.Background(), func(_ context.Context, event contracts.Event) error {
+		firstDelivered = append(firstDelivered, event.EventID)
+		if opened == nil {
+			return errors.New("replay descriptor was not captured")
+		}
+		if _, statErr := opened.Stat(); statErr != nil {
+			return fmt.Errorf("replay descriptor closed before delivery: %w", statErr)
+		}
+		if removeErr := os.Remove(path); removeErr != nil {
+			return removeErr
+		}
+		return os.WriteFile(path, replacement, 0o600)
+	})
+	if count != 0 || err == nil || !strings.Contains(err.Error(), "replacement preserved") {
+		t.Fatalf("replacement replay count=%d err=%v", count, err)
+	}
+	if !slices.Equal(firstDelivered, []string{"descriptor-pinning"}) {
+		t.Fatalf("first replay deliveries=%v", firstDelivered)
+	}
+	if _, statErr := opened.Stat(); statErr == nil {
+		t.Fatal("replay descriptor remained open after the replacement check")
+	}
+	entries, err = os.ReadDir(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preserved := false
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".removing-") && strings.HasSuffix(entry.Name(), ".json") {
+			data, readErr := os.ReadFile(filepath.Join(directory, entry.Name()))
+			if readErr != nil || !bytes.Equal(data, replacement) {
+				t.Fatalf("preserved replacement=%q err=%v", data, readErr)
+			}
+			preserved = true
+			break
+		}
+	}
+	if !preserved {
+		t.Fatal("replacement was not preserved under a replayable detached name")
+	}
+	var secondDelivered []string
+	count, err = sensorSpool.Replay(context.Background(), func(_ context.Context, event contracts.Event) error {
+		secondDelivered = append(secondDelivered, event.EventID)
+		return nil
+	})
+	if err != nil || count != 1 || !slices.Equal(secondDelivered, []string{replacementEvent.EventID}) {
+		t.Fatalf("second replay count=%d deliveries=%v err=%v", count, secondDelivered, err)
 	}
 }
 

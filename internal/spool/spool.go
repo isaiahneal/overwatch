@@ -39,6 +39,7 @@ const (
 	maxAdapterQuarantineEntries       = 1024
 	maxAdapterFailureReason           = 1024
 	maxAdapterFailureInput            = 255
+	eagerReplayReconcileEvents        = 32
 )
 
 type Stats struct {
@@ -423,29 +424,24 @@ func (s *Spool) ReplayLimit(ctx context.Context, maxEvents int, send func(contex
 			continue
 		}
 		if openedInfo.Size() > maximumRecordBytes {
-			if closeErr := file.Close(); closeErr != nil {
-				return replayed, fmt.Errorf("close oversized spool event: %w", closeErr)
-			}
-			if err := s.quarantineSpoolRecordMetadata(path, name, openedInfo.Size(), openedInfo, fmt.Sprintf("spool record exceeds the bounded %d-byte replay limit", maximumRecordBytes)); err != nil {
+			quarantineErr := s.quarantineSpoolRecordMetadata(path, name, openedInfo.Size(), openedInfo, fmt.Sprintf("spool record exceeds the bounded %d-byte replay limit", maximumRecordBytes))
+			if err := closeReplayRecord(file, quarantineErr); err != nil {
 				return replayed, err
 			}
 			continue
 		}
 		limited := &io.LimitedReader{R: file, N: maximumRecordBytes + 1}
 		data, readErr := io.ReadAll(limited)
-		closeErr := file.Close()
 		if readErr != nil {
-			return replayed, fmt.Errorf("read spool event: %w", readErr)
-		}
-		if closeErr != nil {
-			return replayed, fmt.Errorf("close spool event: %w", closeErr)
+			return replayed, closeReplayRecord(file, fmt.Errorf("read spool event: %w", readErr))
 		}
 		if int64(len(data)) > maximumRecordBytes {
 			recordBytes := openedInfo.Size()
 			if int64(len(data)) > recordBytes {
 				recordBytes = int64(len(data))
 			}
-			if err := s.quarantineSpoolRecordMetadata(path, name, recordBytes, openedInfo, fmt.Sprintf("spool record exceeds the bounded %d-byte replay limit", maximumRecordBytes)); err != nil {
+			quarantineErr := s.quarantineSpoolRecordMetadata(path, name, recordBytes, openedInfo, fmt.Sprintf("spool record exceeds the bounded %d-byte replay limit", maximumRecordBytes))
+			if err := closeReplayRecord(file, quarantineErr); err != nil {
 				return replayed, err
 			}
 			continue
@@ -461,21 +457,36 @@ func (s *Spool) ReplayLimit(ctx context.Context, maxEvents int, send func(contex
 			if decoderErr != nil {
 				reason = errors.New("event JSON decoding failed")
 			}
-			if err := s.quarantineInvalidSpoolRecord(path, data, event, reason, openedInfo); err != nil {
+			quarantineErr := s.quarantineInvalidSpoolRecord(path, data, event, reason, openedInfo)
+			if err := closeReplayRecord(file, quarantineErr); err != nil {
 				return replayed, err
 			}
 			continue
 		}
 		if err := send(ctx, event); err != nil {
-			return replayed, err
+			return replayed, closeReplayRecord(file, err)
 		}
-		if err := s.removeSpoolRecord(path, openedInfo); err != nil {
-			return replayed, fmt.Errorf("remove replayed event: %w", err)
+		removeErr := s.removeSpoolRecord(path, openedInfo)
+		if removeErr != nil {
+			removeErr = fmt.Errorf("remove replayed event: %w", removeErr)
+		}
+		if err := closeReplayRecord(file, removeErr); err != nil {
+			return replayed, err
 		}
 		s.removeAccountedEntry(name)
 		replayed++
 	}
 	return replayed, nil
+}
+
+// closeReplayRecord releases the descriptor only after the path operation has
+// completed. Keeping the descriptor open pins the verified inode on platforms
+// that can otherwise immediately reuse it after a concurrent path replacement.
+func closeReplayRecord(file *os.File, operationErr error) error {
+	if closeErr := file.Close(); closeErr != nil {
+		return errors.Join(operationErr, fmt.Errorf("close spool event: %w", closeErr))
+	}
+	return operationErr
 }
 
 // quarantineInvalidSpoolRecord replaces an invalid durable event with bounded
@@ -618,12 +629,19 @@ func (s *Spool) removeSpoolRecord(path string, expected os.FileInfo) error {
 	if err != nil {
 		return err
 	}
+	// Regular replay callers must keep the descriptor that produced expected
+	// open until this returns. SameFile's device/inode identity is ABA-safe only
+	// while that original inode remains pinned.
 	// Rename first so a replacement that wins the race is preserved under a
 	// replayable .json name rather than unlinked. A crash after the rename also
 	// leaves the original record discoverable on the next startup.
 	if err := os.Rename(path, detached); err != nil {
 		return err
 	}
+	// Renaming changes the authoritative queue even when a later identity check
+	// returns an error. Force the next operation to rebuild the cache instead of
+	// relying on directory timestamp granularity to notice the detached name.
+	s.directoryModTime = time.Time{}
 	current, err := os.Lstat(detached)
 	if err != nil {
 		return fmt.Errorf("inspect detached spool record: %w", err)
@@ -755,6 +773,13 @@ func (s *Spool) reconcileBeforeEnqueueLocked() error {
 }
 
 func (s *Spool) reconcileDirectoryChangesLocked() error {
+	// Some filesystems can create or rename an entry within the same timestamp
+	// quantum as the cached directory metadata. Small queues are cheap to verify
+	// authoritatively and are the common live-delivery case. Larger outage
+	// backlogs keep the timestamp-gated path so bounded replay remains amortized.
+	if s.events <= eagerReplayReconcileEvents && s.rootEntries <= eagerReplayReconcileEvents+1 {
+		return s.refreshBytesLocked()
+	}
 	info, err := os.Stat(s.directory)
 	if err != nil {
 		return fmt.Errorf("inspect spool directory: %w", err)
