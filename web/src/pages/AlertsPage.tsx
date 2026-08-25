@@ -1,21 +1,40 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronRight, CircleAlert, Eye, Sparkles } from 'lucide-react';
 import { api, relativeTime, type Alert } from '../lib/api';
 import { queryKeys } from '../lib/queries';
 import { InlineError, PageIntro } from './AssetsPage';
 
-export function AlertsPage() {
+export function AlertsPage({
+  selectedID,
+  onSelect,
+}: {
+  selectedID?: string | undefined;
+  onSelect: (id: string | undefined) => void;
+}) {
   const queryClient = useQueryClient();
   const [status, setStatus] = useState('open');
   const alerts = useQuery({
     queryKey: queryKeys.alertList(status),
     queryFn: () => api.alerts(status === 'all' ? '' : status),
   });
+  const selectedAlert = useQuery({
+    queryKey: queryKeys.alert(selectedID ?? ''),
+    queryFn: () => api.alert(selectedID ?? ''),
+    enabled: Boolean(selectedID),
+  });
+  const items = useMemo(() => {
+    const listed = alerts.data?.items ?? [];
+    if (!selectedAlert.data) return listed;
+    return [selectedAlert.data, ...listed.filter((alert) => alert.id !== selectedAlert.data?.id)];
+  }, [alerts.data?.items, selectedAlert.data]);
   const update = useMutation({
     mutationFn: ({ id, action }: { id: string; action: 'acknowledge' | 'resolve' | 'suppress' }) =>
       api.updateAlert(id, action),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.alerts }),
+    onSuccess: (alert) => {
+      queryClient.setQueryData(queryKeys.alert(alert.id), alert);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.alerts });
+    },
   });
   return (
     <div className="page-stack">
@@ -25,6 +44,7 @@ export function AlertsPage() {
         detail="Novelty is not a verdict. Every signal states why it fired, its confidence, and what to inspect next."
       />
       {alerts.isError && <InlineError message={alerts.error.message} />}
+      {selectedAlert.isError && <InlineError message={selectedAlert.error.message} />}
       <section className="alerts-layout">
         <div className="panel alert-list-panel">
           <div className="filter-rail">
@@ -40,24 +60,30 @@ export function AlertsPage() {
               </button>
             ))}
           </div>
-          {(alerts.data?.items ?? []).map((alert) => (
+          {items.map((alert) => (
             <AlertCard
               key={alert.id}
               alert={alert}
+              selected={selectedID === alert.id}
+              onSelect={() => onSelect(selectedID === alert.id ? undefined : alert.id)}
               onAction={(action) => update.mutate({ id: alert.id, action })}
               pending={update.isPending}
             />
           ))}
-          {!alerts.isLoading && !alerts.isError && (alerts.data?.items.length ?? 0) === 0 && (
-            <div className="empty-visual">
-              <Check aria-hidden="true" />
-              <strong>No {status === 'all' ? '' : status} signals</strong>
-              <span>
-                Signals remain supporting evidence; correlated operator work is prioritized in
-                Investigations.
-              </span>
-            </div>
-          )}
+          {!alerts.isLoading &&
+            !selectedAlert.isLoading &&
+            !alerts.isError &&
+            !selectedAlert.isError &&
+            items.length === 0 && (
+              <div className="empty-visual">
+                <Check aria-hidden="true" />
+                <strong>No {status === 'all' ? '' : status} signals</strong>
+                <span>
+                  Signals remain supporting evidence; correlated operator work is prioritized in
+                  Investigations.
+                </span>
+              </div>
+            )}
         </div>
         <aside className="panel detection-principles">
           <span className="principle-icon">
@@ -89,22 +115,35 @@ export function AlertsPage() {
 
 function AlertCard({
   alert,
+  selected,
+  onSelect,
   onAction,
   pending,
 }: {
   alert: Alert;
+  selected: boolean;
+  onSelect: () => void;
   onAction: (action: 'acknowledge' | 'resolve' | 'suppress') => void;
   pending: boolean;
 }) {
   return (
-    <article className="alert-card">
+    <article className={`alert-card${selected ? ' selected' : ''}`} aria-current={selected}>
       <div className="alert-card-top">
         <span className={`severity-icon ${alert.severity}`}>
           <CircleAlert aria-hidden="true" />
         </span>
         <div>
           <span className="eyebrow">{alert.rule_id}</span>
-          <h3>{alert.title}</h3>
+          <h3>
+            <button
+              type="button"
+              className="alert-title-button"
+              onClick={onSelect}
+              aria-expanded={selected}
+            >
+              {alert.title}
+            </button>
+          </h3>
         </div>
         <span className={`status-pill ${alert.status}`}>{alert.status}</span>
       </div>

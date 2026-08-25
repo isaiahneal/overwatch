@@ -6,7 +6,34 @@
     notifempty
     compress
     delaycompress
-    copytruncate
     su suricata suricata
     create 0640 suricata suricata
+    sharedscripts
+    postrotate
+        test -r /run/suricata.pid || {
+            echo "Suricata PID file /run/suricata.pid is unavailable; logs were not reopened" >&2
+            exit 1
+        }
+        suricata_pid="$(cat /run/suricata.pid)"
+        case "$suricata_pid" in
+            ''|*[!0-9]*)
+                echo "Suricata PID file /run/suricata.pid is invalid; logs were not reopened" >&2
+                exit 1
+                ;;
+        esac
+        if test "$suricata_pid" -le 1; then
+            echo "Suricata PID must be greater than 1; logs were not reopened" >&2
+            exit 1
+        fi
+        if ! /bin/kill -0 "$suricata_pid" 2>/dev/null; then
+            echo "Suricata PID $suricata_pid is not running; logs were not reopened" >&2
+            exit 1
+        fi
+        suricata_executable="$(/usr/bin/readlink -f "/proc/$suricata_pid/exe" 2>/dev/null || true)"
+        if test "${suricata_executable##*/}" != "suricata"; then
+            echo "PID $suricata_pid is not the Suricata executable; logs were not reopened" >&2
+            exit 1
+        fi
+        /bin/kill -HUP "$suricata_pid"
+    endscript
 }

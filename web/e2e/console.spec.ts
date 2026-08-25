@@ -72,9 +72,7 @@ test('coverage language and global search remain keyboard accessible', async ({ 
   await expect(searchButton).toBeFocused();
 });
 
-test('v1.2 investigation, sensor, and privacy surfaces are first-class routes', async ({
-  page,
-}) => {
+test('intelligence, sensor, and privacy surfaces are first-class routes', async ({ page }) => {
   await page.goto('/#investigations');
   await expect(page.getByRole('heading', { name: 'Investigations' })).toBeVisible();
 

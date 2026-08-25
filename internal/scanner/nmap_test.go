@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -79,7 +80,7 @@ func TestParseXMLRejectsDeclarationsAndMalformedInput(t *testing.T) {
 
 func TestArgumentsDoNotProvideRawPassthrough(t *testing.T) {
 	profile := Profile{Name: "routine", Timeout: time.Minute, HostTimeout: 2*time.Minute + 30*time.Second, BatchSize: 10, ParallelBatches: 1, ServiceDetection: true}
-	args := arguments(profile, []string{"192.168.1.1"})
+	args := arguments(profile, []string{"192.168.1.1"}, false)
 	joined := strings.Join(args, " ")
 	if !strings.Contains(joined, "-oX -") || !strings.Contains(joined, "--host-timeout 150s") || !strings.HasSuffix(joined, "192.168.1.1") {
 		t.Fatalf("unsafe or incomplete arguments: %v", args)
@@ -88,9 +89,33 @@ func TestArgumentsDoNotProvideRawPassthrough(t *testing.T) {
 
 func TestFastArgumentsUseBoundedDiscoveryTiming(t *testing.T) {
 	profile := Profile{Name: "fast", Timeout: 3 * time.Minute, HostTimeout: 90 * time.Second, BatchSize: 256, ParallelBatches: 1}
-	joined := strings.Join(arguments(profile, []string{"192.168.1.1"}), " ")
+	joined := strings.Join(arguments(profile, []string{"192.168.1.1"}, false), " ")
 	if !strings.Contains(joined, "-sn -T4") {
 		t.Fatalf("fast discovery timing template missing: %s", joined)
+	}
+}
+
+func TestArgumentsEnableIPv6OnlyForIPv6Targets(t *testing.T) {
+	profile := Profile{Name: "fast", Timeout: 3 * time.Minute, HostTimeout: 90 * time.Second, BatchSize: 256, ParallelBatches: 1}
+	ipv4 := arguments(profile, []string{"192.168.1.1"}, false)
+	ipv6 := arguments(profile, []string{"fd00::1"}, true)
+	if slices.Contains(ipv4, "-6") {
+		t.Fatalf("IPv4 arguments unexpectedly enable IPv6: %v", ipv4)
+	}
+	if !slices.Contains(ipv6, "-6") {
+		t.Fatalf("IPv6 arguments omit -6: %v", ipv6)
+	}
+}
+
+func TestRunnerRejectsMixedAddressFamiliesBeforeExecution(t *testing.T) {
+	validator, err := discovery.NewScopeValidator([]string{"192.168.1.0/24", "fd00::/120"}, 512)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := Runner{Executable: "/definitely/not/executed", Scope: validator}
+	_, err = runner.Scan(t.Context(), []netip.Addr{netip.MustParseAddr("192.168.1.10"), netip.MustParseAddr("fd00::10")}, Profile{Name: "fast", Timeout: time.Minute, HostTimeout: time.Second, BatchSize: 2, ParallelBatches: 1})
+	if err == nil || !strings.Contains(err.Error(), "cannot mix IPv4 and IPv6") {
+		t.Fatalf("mixed-family scan err=%v", err)
 	}
 }
 

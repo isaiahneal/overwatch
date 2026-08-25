@@ -18,6 +18,7 @@ import { ThisDeviceBadge } from '../components/ThisDeviceBadge';
 import { Topology } from '../components/Topology';
 import type { Flow, FlowEndpoint, TrafficClassification } from '../lib/api';
 import { api, compactTime, exactTime, formatBytes } from '../lib/api';
+import { flowAttributionCopy } from '../lib/flowAttribution';
 import { queryKeys } from '../lib/queries';
 import {
   busiestUniqueLinks,
@@ -37,7 +38,9 @@ import { InlineError, PageIntro } from './AssetsPage';
 interface FlowsPageProps {
   assetID?: string | undefined;
   initialQuery?: string | undefined;
+  selectedID?: string | undefined;
   onClearAssetFilter: () => void;
+  onSelect: (id: string | undefined) => void;
   onSelectAsset: (id: string) => void;
 }
 
@@ -47,10 +50,17 @@ type TrafficLens = 'all' | 'ad-tech' | 'messaging' | 'destination-risk';
 export function FlowsPage({
   assetID,
   initialQuery,
+  selectedID,
   onClearAssetFilter,
+  onSelect,
   onSelectAsset,
 }: FlowsPageProps) {
   const flows = useQuery({ queryKey: queryKeys.flows, queryFn: api.flows });
+  const selectedFlow = useQuery({
+    queryKey: queryKeys.flow(selectedID ?? ''),
+    queryFn: () => api.flow(selectedID ?? ''),
+    enabled: Boolean(selectedID),
+  });
   const [scope, setScope] = useState<NetworkScope>('all');
   const [protocols, setProtocols] = useState<Set<string>>(new Set());
   const [direction, setDirection] = useState<FlowDirection>('all');
@@ -61,25 +71,35 @@ export function FlowsPage({
   const [view, setView] = useState<NetworkView>('graph');
   const [trafficLens, setTrafficLens] = useState<TrafficLens>('all');
   const [pausedSnapshot, setPausedSnapshot] = useState<Flow[]>();
-  const [selectedID, setSelectedID] = useState<string>();
-  const sourceItems = useMemo(
-    () => pausedSnapshot ?? flows.data?.items ?? [],
-    [flows.data?.items, pausedSnapshot],
-  );
+  const activeView: NetworkView =
+    selectedID &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(max-width: 740px)').matches
+      ? 'list'
+      : view;
+  const sourceItems = useMemo(() => {
+    const listed = pausedSnapshot ?? flows.data?.items ?? [];
+    if (!selectedFlow.data || listed.some((flow) => flow.id === selectedFlow.data?.id)) {
+      return listed;
+    }
+    return [selectedFlow.data, ...listed];
+  }, [flows.data?.items, pausedSnapshot, selectedFlow.data]);
   const availableProtocols = useMemo(
-    () => [...new Set((flows.data?.items ?? []).map((flow) => flow.protocol.toLowerCase()))].sort(),
-    [flows.data?.items],
+    () => [...new Set(sourceItems.map((flow) => flow.protocol.toLowerCase()))].sort(),
+    [sourceItems],
   );
   const baseItems = useMemo(
     () =>
-      sourceItems.filter((flow) =>
-        flowMatches(flow, { scope, protocols, direction, timeWindow, query, assetID }),
+      sourceItems.filter(
+        (flow) =>
+          flow.id === selectedID ||
+          flowMatches(flow, { scope, protocols, direction, timeWindow, query, assetID }),
       ),
-    [assetID, direction, protocols, query, scope, sourceItems, timeWindow],
+    [assetID, direction, protocols, query, scope, selectedID, sourceItems, timeWindow],
   );
   const items = useMemo(
-    () => baseItems.filter((flow) => trafficMatches(flow, trafficLens)),
-    [baseItems, trafficLens],
+    () => baseItems.filter((flow) => flow.id === selectedID || trafficMatches(flow, trafficLens)),
+    [baseItems, selectedID, trafficLens],
   );
   const intelligenceStats = useMemo(() => summarizeTrafficIntelligence(baseItems), [baseItems]);
   const rankedItems = useMemo(() => rankFlows(items, metric), [items, metric]);
@@ -159,16 +179,16 @@ export function FlowsPage({
           <div className="view-switcher" aria-label="Network Field view">
             <button
               type="button"
-              className={view === 'graph' ? 'active' : ''}
-              aria-pressed={view === 'graph'}
+              className={activeView === 'graph' ? 'active' : ''}
+              aria-pressed={activeView === 'graph'}
               onClick={() => setView('graph')}
             >
               <Network aria-hidden="true" /> Graph
             </button>
             <button
               type="button"
-              className={view === 'list' ? 'active' : ''}
-              aria-pressed={view === 'list'}
+              className={activeView === 'list' ? 'active' : ''}
+              aria-pressed={activeView === 'list'}
               onClick={() => setView('list')}
             >
               <List aria-hidden="true" /> List
@@ -311,7 +331,7 @@ export function FlowsPage({
 
         <div className="network-summary" aria-live="polite">
           <span>
-            {view === 'graph' ? (
+            {activeView === 'graph' ? (
               <>
                 <b>{visibleLinks}</b> of {items.length.toLocaleString()} conversations shown in
                 graph by{' '}
@@ -336,7 +356,8 @@ export function FlowsPage({
         </div>
 
         {flows.isError && <InlineError message={flows.error.message} />}
-        {flows.isLoading && (
+        {selectedFlow.isError && <InlineError message={selectedFlow.error.message} />}
+        {(flows.isLoading || selectedFlow.isLoading) && (
           <div className="network-loading" aria-label="Loading conversations">
             <span />
             <span />
@@ -344,7 +365,7 @@ export function FlowsPage({
             <span />
           </div>
         )}
-        {!flows.isLoading && view === 'graph' && (
+        {!flows.isLoading && !selectedFlow.isLoading && activeView === 'graph' && (
           <div className="network-graph-view">
             <div className="narrow-network-fallback">
               <Network aria-hidden="true" />
@@ -359,18 +380,18 @@ export function FlowsPage({
               topN={topN}
               metric={metric}
               selectedID={effectiveSelectedID}
-              onSelectFlow={setSelectedID}
+              onSelectFlow={onSelect}
               onSelectAsset={onSelectAsset}
               onIsolateEndpoint={setQuery}
               onFilterProtocol={(protocol) => setProtocols(new Set([protocol.toLowerCase()]))}
             />
           </div>
         )}
-        {!flows.isLoading && view === 'list' && (
+        {!flows.isLoading && !selectedFlow.isLoading && activeView === 'list' && (
           <ConversationList
             flows={rankedItems}
             selectedID={effectiveSelectedID}
-            onSelect={setSelectedID}
+            onSelect={onSelect}
             onSelectAsset={onSelectAsset}
           />
         )}
@@ -433,6 +454,7 @@ function ConversationList({
       <div role="rowgroup">
         {flows.map((flow) => {
           const selected = selectedID === flow.id;
+          const attributionCopy = flowAttributionCopy(flow);
           return (
             <article className={`conversation-row${selected ? ' selected' : ''}`} key={flow.id}>
               <button
@@ -473,14 +495,8 @@ function ConversationList({
                   </div>
                   <div>
                     <span>Observed remote domains</span>
-                    <strong>
-                      {[
-                        ...new Set([
-                          ...(flow.initiator.domains ?? []),
-                          ...(flow.responder.domains ?? []),
-                        ]),
-                      ].join(', ') || 'No passive DNS evidence'}
-                    </strong>
+                    <strong>{attributionCopy.primary}</strong>
+                    {attributionCopy.detail && <small>{attributionCopy.detail}</small>}
                   </div>
                   <div>
                     <span>First observed</span>

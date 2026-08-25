@@ -24,6 +24,17 @@ const dnsAttributionBenchmarkQuery = `SELECT normalized_domain,resolution_time,t
 	AND ($4='' OR asset_id=$4) AND resolution_time IS NOT NULL AND expires_at >= $5 AND resolution_time <= $5
 	ORDER BY confidence DESC,resolution_time DESC LIMIT 8`
 
+const globalSearchPlanQuery = `WITH parsed_query AS (
+	SELECT (string_agg(quote_literal(lexeme) || ':*', ' & ' ORDER BY lexeme))::tsquery AS value
+	FROM unnest(tsvector_to_array(to_tsvector('simple', $1::text))) AS parsed(lexeme)
+)
+SELECT resource_type,resource_id,title,subtitle,route,occurred_at
+FROM search_entries CROSS JOIN parsed_query
+WHERE parsed_query.value IS NOT NULL AND search_vector @@ parsed_query.value
+ORDER BY ts_rank(search_vector, parsed_query.value) DESC,
+	occurred_at DESC NULLS LAST,resource_type,resource_id
+LIMIT $2::integer`
+
 const assetTimelinePlanQuery = `WITH timeline AS (
 	SELECT o.event_id AS id,'observation'::text AS type,o.kind AS title,
 		o.observation_source||CASE WHEN o.destination_ip IS NOT NULL THEN ' · '||host(o.destination_ip) ELSE '' END AS summary,
@@ -185,7 +196,7 @@ func TestV12RepresentativeQueryPlans(t *testing.T) {
 		{name: "dns-attribution", query: dnsAttributionBenchmarkQuery, expectedIndex: "domain_attribution_client_ip_time_idx", arguments: []any{"sensor-performance", "192.168.50.10", "203.0.113.7", "asset-performance", performanceBaseTime}},
 		{name: "investigation-evidence", query: `SELECT id,evidence_type,resource_id,summary,confidence,source,metadata,observed_at FROM investigation_evidence WHERE investigation_id=$1 AND ($2::timestamptz IS NULL OR (observed_at,id)<($2,$3)) ORDER BY observed_at DESC,id DESC LIMIT $4`, expectedIndex: "investigation_evidence_case_time_idx", arguments: []any{"investigation-performance", nil, "", 101}},
 		{name: "asset-timeline", query: assetTimelinePlanQuery, expectedIndex: "asset_role_changes_asset_time_idx", arguments: []any{"asset-performance", nil, "", performanceBaseTime.Add(-2 * time.Minute), nil, []string{}, 101}},
-		{name: "global-search", query: `SELECT resource_type,resource_id,title,subtitle,route,occurred_at FROM search_entries WHERE search_vector @@ to_tsquery('simple',$1::text) ORDER BY ts_rank(search_vector,to_tsquery('simple',$1::text)) DESC,occurred_at DESC NULLS LAST,resource_type,resource_id LIMIT $2`, expectedIndex: "search_entries_vector_idx", arguments: []any{"rareneedle:*", 50}},
+		{name: "global-search", query: globalSearchPlanQuery, expectedIndex: "search_entries_vector_idx", arguments: []any{"rareneedle", 50}},
 	}
 	for _, test := range plans {
 		t.Run(test.name, func(t *testing.T) {
@@ -410,7 +421,7 @@ func seedSearchEntries(tb testing.TB, ctx context.Context, store *Store, count i
 			keyword = "labserver"
 		}
 		id := fmt.Sprintf("search-asset-%06d", index)
-		return []any{"asset", id, fmt.Sprintf("Synthetic asset %d", index), "Performance fixture", "#assets?inspect=" + id, strings.Join([]string{id, keyword, fmt.Sprintf("192.168.%d.%d", index/250%250, index%250+1)}, " "), performanceBaseTime.Add(-time.Duration(index) * time.Second)}, nil
+		return []any{"asset", id, fmt.Sprintf("Synthetic asset %d", index), "Performance fixture", "#assets?id=" + id, strings.Join([]string{id, keyword, fmt.Sprintf("192.168.%d.%d", index/250%250, index%250+1)}, " "), performanceBaseTime.Add(-time.Duration(index) * time.Second)}, nil
 	}))
 	if err != nil || inserted != int64(count) {
 		tb.Fatalf("seed search inserted=%d want=%d err=%v", inserted, count, err)

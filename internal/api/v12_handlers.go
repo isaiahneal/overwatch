@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -10,10 +11,16 @@ import (
 	"github.com/isaiahneal/overwatch/pkg/contracts"
 )
 
+const maximumSearchQueryBytes = 256
+
 func (server *Server) search(writer http.ResponseWriter, request *http.Request) {
 	query := strings.TrimSpace(request.URL.Query().Get("q"))
 	if query == "" {
 		writeError(writer, request, http.StatusBadRequest, "invalid_search", "q must not be blank")
+		return
+	}
+	if len(query) > maximumSearchQueryBytes {
+		writeError(writer, request, http.StatusBadRequest, "invalid_search", "q must not exceed 256 bytes")
 		return
 	}
 	limit, err := queryLimit(request)
@@ -23,10 +30,29 @@ func (server *Server) search(writer http.ResponseWriter, request *http.Request) 
 	}
 	items, err := server.store.Search(request.Context(), query, limit)
 	if err != nil {
-		writeError(writer, request, http.StatusBadRequest, "invalid_search", err.Error())
+		server.internalError(writer, request, err)
 		return
 	}
+	for index := range items {
+		if route, ok := canonicalSearchRoute(items[index].Type, items[index].ID); ok {
+			items[index].Route = route
+		}
+	}
 	writeJSON(writer, http.StatusOK, map[string]any{"items": items})
+}
+
+func canonicalSearchRoute(resourceType, resourceID string) (string, bool) {
+	page, ok := map[string]string{
+		"asset":         "assets",
+		"flow":          "flows",
+		"alert":         "alerts",
+		"investigation": "investigations",
+		"scan":          "scans",
+	}[resourceType]
+	if !ok || resourceID == "" {
+		return "", false
+	}
+	return "#" + page + "?id=" + url.QueryEscape(resourceID), true
 }
 
 func (server *Server) listInvestigations(writer http.ResponseWriter, request *http.Request) {
@@ -170,8 +196,12 @@ func (server *Server) updateAssetRole(writer http.ResponseWriter, request *http.
 		writeError(writer, request, http.StatusNotFound, "not_found", "asset not found")
 		return
 	}
-	if err != nil {
+	if errors.Is(err, storage.ErrInvalidInput) {
 		writeError(writer, request, http.StatusBadRequest, "invalid_role", err.Error())
+		return
+	}
+	if err != nil {
+		server.internalError(writer, request, err)
 		return
 	}
 	server.bus.Publish("asset.role.changed", asset)
@@ -209,8 +239,16 @@ func (server *Server) createSuppression(writer http.ResponseWriter, request *htt
 		return
 	}
 	item, err := server.store.CreateSuppression(request.Context(), contracts.Suppression{Scope: body.Scope, MatchValue: body.MatchValue, Reason: body.Reason, Actor: requestActor(request), ExpiresAt: body.ExpiresAt, ConfirmedPermanent: body.ConfirmPermanent})
-	if err != nil {
+	if errors.Is(err, storage.ErrNotFound) {
+		writeError(writer, request, http.StatusNotFound, "not_found", "suppression target investigation not found")
+		return
+	}
+	if errors.Is(err, storage.ErrInvalidInput) {
 		writeError(writer, request, http.StatusBadRequest, "invalid_suppression", err.Error())
+		return
+	}
+	if err != nil {
+		server.internalError(writer, request, err)
 		return
 	}
 	server.bus.Publish("suppression.created", item)

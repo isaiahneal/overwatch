@@ -119,6 +119,9 @@ func (runner Runner) Scan(ctx context.Context, targets []netip.Addr, profile Pro
 	if len(targets) == 0 {
 		return nil, errors.New("at least one target is required")
 	}
+	if err := validateNmapAddressFamily(targets); err != nil {
+		return nil, err
+	}
 	for _, target := range targets {
 		if err := runner.Scope.ValidateAddress(target); err != nil {
 			return nil, fmt.Errorf("target %s rejected immediately before execution: %w", target, err)
@@ -172,7 +175,7 @@ func (runner Runner) runBatch(parent context.Context, number int, targets []neti
 	}
 	ctx, cancel := context.WithTimeout(parent, profile.Timeout)
 	defer cancel()
-	args := arguments(profile, result.Targets)
+	args := arguments(profile, result.Targets, targets[0].Is6())
 	executable := resolveNmapExecutable(runner.Executable)
 	command := exec.CommandContext(ctx, executable, args...)
 	prepareCommand(command)
@@ -225,8 +228,11 @@ func resolveNmapExecutable(configured string) string {
 	return configured
 }
 
-func arguments(profile Profile, targets []string) []string {
+func arguments(profile Profile, targets []string, ipv6 bool) []string {
 	args := []string{"-n", "-oX", "-", "--host-timeout", nmapDuration(profile.HostTimeout), "--max-retries", "2"}
+	if ipv6 {
+		args = append(args, "-6")
+	}
 	if profile.Name == "fast" && !profile.ServiceDetection {
 		args = append(args, "-sn", "-T4")
 	}
@@ -237,6 +243,25 @@ func arguments(profile Profile, targets []string) []string {
 		args = append(args, "-p", "1-65535", "--max-rate", "500")
 	}
 	return append(args, targets...)
+}
+
+func validateNmapAddressFamily(targets []netip.Addr) error {
+	if len(targets) == 0 {
+		return errors.New("at least one target is required")
+	}
+	wantIPv4 := targets[0].Is4()
+	if !targets[0].IsValid() {
+		return errors.New("invalid Nmap target address")
+	}
+	for _, target := range targets[1:] {
+		if !target.IsValid() {
+			return errors.New("invalid Nmap target address")
+		}
+		if target.Is4() != wantIPv4 {
+			return errors.New("Nmap target batch cannot mix IPv4 and IPv6 addresses")
+		}
+	}
+	return nil
 }
 
 // Nmap accepts a single integer plus a time suffix. Go's Duration.String can

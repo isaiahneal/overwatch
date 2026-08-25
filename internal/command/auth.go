@@ -17,8 +17,17 @@ import (
 )
 
 func runAuthCommand(ctx context.Context, environment Environment, cfg config.Config, args []string, jsonOutput bool) int {
-	if len(args) != 1 || (args[0] != "status" && args[0] != "set-password" && args[0] != "revoke-sessions") {
-		return usageError(environment, "usage: overwatch auth <status|set-password|revoke-sessions>")
+	if len(args) != 1 {
+		return usageError(environment, "usage: overwatch auth <login|logout|status|set-password|revoke-sessions>")
+	}
+	switch args[0] {
+	case "login":
+		return runCLIAuthLogin(ctx, environment, cfg, jsonOutput)
+	case "logout":
+		return runCLIAuthLogout(ctx, environment, cfg, jsonOutput)
+	case "status", "set-password", "revoke-sessions":
+	default:
+		return usageError(environment, "usage: overwatch auth <login|logout|status|set-password|revoke-sessions>")
 	}
 	store, err := postgres.Open(ctx, cfg.Database)
 	if err != nil {
@@ -26,7 +35,7 @@ func runAuthCommand(ctx context.Context, environment Environment, cfg config.Con
 		return ExitUnavailable
 	}
 	defer store.Close()
-	if err := postgres.Migrate(ctx, store.Pool()); err != nil {
+	if err := requireCurrentSchema(ctx, store.Pool()); err != nil {
 		fmt.Fprintln(environment.Stderr, err)
 		return ExitUnavailable
 	}

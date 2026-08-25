@@ -76,6 +76,7 @@ test('operator login gates protected data and logout returns to the lock screen'
 test('investigation detail explains score and evidence through every lifecycle action', async ({
   page,
 }) => {
+  const primaryAssetID = 'asset-investigation-route-fixture';
   const evidenceRequests: string[] = [];
   await page.route('**/api/v1/investigations/*/evidence?*', async (route) => {
     const url = route.request().url();
@@ -100,6 +101,48 @@ test('investigation detail explains score and evidence through every lifecycle a
         next_cursor: older ? undefined : 'browser-investigation-older',
       }),
     });
+  });
+  await page.route('**/api/v1/investigations/*', async (route) => {
+    const path = requestPath(route.request().url());
+    if (route.request().method() !== 'GET' || !/^\/api\/v1\/investigations\/[^/]+$/.test(path)) {
+      await route.fallback();
+      return;
+    }
+    const response = await route.fetch();
+    const body = (await response.json()) as Record<string, unknown>;
+    await route.fulfill({
+      response,
+      body: JSON.stringify({
+        ...body,
+        primary_asset_id: primaryAssetID,
+        primary_asset_name: 'Investigation route fixture asset',
+      }),
+    });
+  });
+  await page.route(`**/api/v1/assets/${primaryAssetID}`, async (route) => {
+    await route.fulfill({
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        id: primaryAssetID,
+        display_name: 'Investigation route fixture asset',
+        device_type: 'server',
+        role: 'server',
+        this_device: false,
+        identity_confidence: 0.9,
+        confidence_reason: 'Deterministic route regression fixture',
+        identity_evidence: [],
+        first_seen: '2026-08-25T09:00:00Z',
+        last_seen: '2026-08-25T10:00:00Z',
+        macs: [],
+        ips: ['192.168.77.42'],
+        hostnames: ['investigation-route-fixture.local'],
+        services: [],
+        tags: [],
+      }),
+    });
+  });
+  await page.route(`**/api/v1/assets/${primaryAssetID}/timeline?*`, async (route) => {
+    await route.fulfill({ headers: jsonHeaders, body: JSON.stringify({ items: [] }) });
   });
   const detailResponse = page.waitForResponse((response) => {
     const path = requestPath(response.url());
@@ -157,6 +200,17 @@ test('investigation detail explains score and evidence through every lifecycle a
   await detail.getByRole('button', { name: 'Reopen' }).click();
   await expect(detail.locator('.status-pill')).toHaveText('open');
   expect(actions).toEqual(['acknowledge', 'resolve', 'reopen']);
+
+  expect(fixture.primary_asset_id).toBe(primaryAssetID);
+  await detail
+    .locator('.investigation-context > div')
+    .first()
+    .getByRole('button', { name: 'Open' })
+    .click();
+  await expect(page).toHaveURL(
+    new RegExp(`#assets\\?id=${encodeURIComponent(fixture.primary_asset_id ?? '')}$`),
+  );
+  await expect(page.getByRole('dialog')).toContainText('Deterministic route regression fixture');
 });
 
 test('asset detail pages through persisted history and saves an audited role edit', async ({
@@ -253,34 +307,36 @@ test('asset detail pages through persisted history and saves an audited role edi
 test('scan detail renders normalized differences and preserves the underlying findings message', async ({
   page,
 }) => {
+  const currentScan = {
+    id: 'scan-current',
+    sensor_id: 'sensor-browser-test',
+    initiator: 'browser-operator',
+    profile: 'routine',
+    authorized_scope: '192.168.50.0/24',
+    actual_targets: ['192.168.50.0/24'],
+    exclusions: [],
+    scanner_version: 'Nmap 7.95',
+    scanner_backend: 'nmap',
+    status: 'completed',
+    started_at: '2026-08-25T02:00:00Z',
+    finished_at: '2026-08-25T02:01:00Z',
+    target_count: 1,
+    batch_count: 1,
+    discovered_assets: 3,
+    warnings: [],
+    errors: [],
+    effective_options: {},
+  };
   await page.route('**/api/v1/scans?limit=100', async (route) => {
     await route.fulfill({
       headers: jsonHeaders,
       body: JSON.stringify({
-        items: [
-          {
-            id: 'scan-current',
-            sensor_id: 'sensor-browser-test',
-            initiator: 'browser-operator',
-            profile: 'routine',
-            authorized_scope: '192.168.50.0/24',
-            actual_targets: ['192.168.50.0/24'],
-            exclusions: [],
-            scanner_version: 'Nmap 7.95',
-            scanner_backend: 'nmap',
-            status: 'completed',
-            started_at: '2026-08-25T02:00:00Z',
-            finished_at: '2026-08-25T02:01:00Z',
-            target_count: 1,
-            batch_count: 1,
-            discovered_assets: 3,
-            warnings: [],
-            errors: [],
-            effective_options: {},
-          },
-        ],
+        items: [currentScan],
       }),
     });
+  });
+  await page.route('**/api/v1/scans/scan-current', async (route) => {
+    await route.fulfill({ headers: jsonHeaders, body: JSON.stringify(currentScan) });
   });
   await page.route('**/api/v1/scans/scan-current/diff', async (route) => {
     await route.fulfill({
@@ -434,12 +490,239 @@ test('global search uses the bounded real index and opens a retained asset resul
   await input.press('Enter');
   await expect(page.getByRole('heading', { name: 'Asset inventory' })).toBeVisible();
   await expect(page.getByRole('dialog')).toContainText('isaiah-mbp.local');
-  await expect(page).toHaveURL(/#assets\?inspect=/);
+  await expect(page).toHaveURL(/#assets\?id=/);
+});
+
+test('global search opens exact retained flow, alert, investigation, and scan ids', async ({
+  page,
+}) => {
+  const now = '2026-08-25T12:00:00Z';
+  const results = {
+    flow: {
+      type: 'flow',
+      id: 'flow-search-retained',
+      title: 'Retained flow result',
+      route: '#flows?id=flow-search-retained',
+      occurred_at: now,
+    },
+    alert: {
+      type: 'alert',
+      id: 'alert-search-retained',
+      title: 'Retained signal result',
+      route: '#alerts?id=alert-search-retained',
+      occurred_at: now,
+    },
+    investigation: {
+      type: 'investigation',
+      id: 'investigation-search-retained',
+      title: 'Retained investigation result',
+      route: '#investigations?id=investigation-search-retained',
+      occurred_at: now,
+    },
+    scan: {
+      type: 'scan',
+      id: 'scan-search-retained',
+      title: 'Retained scan result',
+      route: '#scans?id=scan-search-retained',
+      occurred_at: now,
+    },
+  } as const;
+
+  await page.route('**/api/v1/search?*', async (route) => {
+    const key = queryValue(route.request().url(), 'q').replace(
+      'route-',
+      '',
+    ) as keyof typeof results;
+    const result = results[key];
+    await route.fulfill({
+      headers: jsonHeaders,
+      body: JSON.stringify({ items: result ? [result] : [] }),
+    });
+  });
+  await page.route('**/api/v1/flows/flow-search-retained', async (route) => {
+    await route.fulfill({
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        id: 'flow-search-retained',
+        sensor_id: 'sensor-browser-test',
+        protocol: 'tcp',
+        source_ip: '192.168.50.10',
+        source_port: 54321,
+        destination_ip: '203.0.113.9',
+        destination_port: 443,
+        packets_forward: 4,
+        packets_reverse: 3,
+        bytes_forward: 900,
+        bytes_reverse: 1200,
+        first_seen: now,
+        last_seen: now,
+        direction: 'outbound',
+        initiator_ip: '192.168.50.10',
+        initiator_port: 54321,
+        responder_ip: '203.0.113.9',
+        responder_port: 443,
+        initiator_packets: 4,
+        responder_packets: 3,
+        initiator_bytes: 900,
+        responder_bytes: 1200,
+        initiator_inferred: false,
+        initiator: {
+          ip: '192.168.50.10',
+          port: 54321,
+          name: 'retained-client.local',
+          device_type: 'computer',
+          domains: [],
+          local: true,
+          this_device: false,
+          geo: {
+            scope: 'local',
+            approximate: false,
+            database_available: false,
+            country_watched: false,
+          },
+        },
+        responder: {
+          ip: '203.0.113.9',
+          port: 443,
+          name: 'retained.example',
+          device_type: 'external',
+          domains: ['retained.example'],
+          local: false,
+          this_device: false,
+          geo: {
+            scope: 'external',
+            approximate: true,
+            database_available: false,
+            country_watched: false,
+          },
+        },
+        intelligence: [],
+        partial: false,
+        capture_complete: true,
+        domain_attributions: [],
+        domain_attribution_status: 'exact',
+        domain_attribution_reason: 'The hostname was observed directly on this flow.',
+        domain_attribution_candidates: 1,
+        enrichment: {},
+      }),
+    });
+  });
+  await page.route('**/api/v1/alerts/alert-search-retained', async (route) => {
+    await route.fulfill({
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        id: 'alert-search-retained',
+        rule_id: 'search.retained',
+        title: 'Retained signal result',
+        severity: 'medium',
+        confidence: 0.75,
+        status: 'resolved',
+        why: 'This retained signal is older than the bounded open-signal list.',
+        recommendation: 'Inspect the retained evidence.',
+        evidence: [
+          { id: 'evidence-search', source: 'fixture', summary: 'Retained', confidence: 1 },
+        ],
+        first_occurrence: now,
+        last_occurrence: now,
+        occurrence_count: 1,
+      }),
+    });
+  });
+  await page.route(
+    '**/api/v1/investigations/investigation-search-retained/evidence?*',
+    async (route) => {
+      await route.fulfill({ headers: jsonHeaders, body: JSON.stringify({ items: [] }) });
+    },
+  );
+  await page.route('**/api/v1/investigations/investigation-search-retained', async (route) => {
+    await route.fulfill({
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        id: 'investigation-search-retained',
+        title: 'Retained investigation result',
+        status: 'resolved',
+        risk_score: 38,
+        confidence: 0.7,
+        first_seen: now,
+        last_seen: now,
+        occurrence_count: 1,
+        correlation_key: 'search-retained',
+        summary: 'Exact retained investigation detail.',
+        score_breakdown: [{ factor: 'fixture', points: 38, reason: 'Search route coverage' }],
+        evidence_count: 0,
+        suppressed: false,
+        supporting_evidence: [],
+        recommended_actions: ['Review retained evidence'],
+      }),
+    });
+  });
+  await page.route('**/api/v1/scans/scan-search-retained', async (route) => {
+    await route.fulfill({
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        id: 'scan-search-retained',
+        sensor_id: 'sensor-browser-test',
+        initiator: 'browser-operator',
+        profile: 'routine',
+        authorized_scope: '192.168.77.0/24',
+        actual_targets: ['192.168.77.0/24'],
+        exclusions: [],
+        scanner_backend: 'nmap',
+        scanner_version: 'Nmap fixture',
+        status: 'failed',
+        started_at: now,
+        finished_at: now,
+        target_count: 1,
+        batch_count: 1,
+        discovered_assets: 0,
+        warnings: [],
+        errors: ['Retained fixture failure'],
+        effective_options: {},
+      }),
+    });
+  });
+
+  for (const resource of ['flow', 'alert', 'investigation', 'scan'] as const) {
+    await page.goto('/');
+    await page.getByRole('button', { name: /Search assets, domains/ }).click();
+    const input = page.getByRole('combobox', { name: 'Search all Overwatch evidence' });
+    await input.fill(`route-${resource}`);
+    await page.getByRole('option', { name: new RegExp(results[resource].title) }).click();
+    await expect(page).toHaveURL(
+      new RegExp(
+        `#${resource === 'flow' ? 'flows' : resource === 'alert' ? 'alerts' : resource === 'scan' ? 'scans' : 'investigations'}\\?id=${results[resource].id}`,
+      ),
+    );
+    await expect(page.locator('.asset-drawer')).toHaveCount(0);
+  }
+
+  await page.goto('/#flows?id=flow-search-retained');
+  if ((page.viewportSize()?.width ?? 0) <= 740) {
+    await expect(page.locator('.conversation-row-detail')).toContainText('retained.example');
+  } else {
+    await expect(page.getByRole('article', { name: 'Selected conversation detail' })).toContainText(
+      'retained.example',
+    );
+  }
+  await page.goto('/#alerts?id=alert-search-retained');
+  await expect(page.locator('.alert-card.selected')).toContainText('Retained signal result');
+  await page.goto('/#investigations?id=investigation-search-retained');
+  await expect(page.getByRole('article', { name: 'Investigation detail' })).toContainText(
+    'Retained investigation result',
+  );
+  await page.goto('/#scans?id=scan-search-retained');
+  await expect(
+    page.locator('.scan-history-item').filter({ hasText: '192.168.77.0/24' }),
+  ).toBeVisible();
+  await page.goto('/#alerts?inspect=asset-looking-stale-parameter');
+  await expect(page.getByRole('heading', { name: 'Signals' })).toBeVisible();
+  await expect(page.locator('.asset-drawer')).toHaveCount(0);
 });
 
 interface InvestigationFixture {
   id: string;
   status: string;
+  primary_asset_id?: string;
   score_breakdown: unknown[];
   supporting_evidence: unknown[];
   [key: string]: unknown;

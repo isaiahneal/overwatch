@@ -105,14 +105,31 @@ file or make it invalid. A later successful import/update starts a new freshness
 window; failed attempts preserve the prior deadline and surface both `stale`
 and `last_error` when applicable.
 
-Restart the control plane after a successful ASN, OUI, or cloud-range
-replacement. Startup loads those files into bounded local matchers; a missing
-file is reported as unavailable and a malformed or oversized configured file
-fails closed. Ingestion records matched ASN/cloud provenance and uses OUI only
-as manufacturer context, never as an operator-assigned identity. The managed
-`public-suffix` file is validated and tracked for operator lifecycle purposes,
-but v1.2 domain normalization uses the Public Suffix List embedded by
-`golang.org/x/net/publicsuffix`; the imported file is not hot-loaded at runtime.
+The running control plane checks ASN, OUI, cloud-range, and managed
+`public-suffix` files every 30 seconds. It copies each candidate into one
+bounded immutable snapshot, hashes and parses the same bytes outside the read
+path, and atomically activates the complete generation; malformed, oversized,
+or disappeared active files retain the last-known-good generation.
+When no managed PSL is configured, normalization uses the pinned local
+`golang.org/x/net/publicsuffix` fallback. Ingestion records matched ASN/cloud
+provenance and uses OUI only as manufacturer context, never as an
+operator-assigned identity.
+
+Dataset replacement does not silently rewrite historical evidence. Apply the
+current generation in bounded, resumable pages when desired:
+
+```bash
+overwatch dataset re-enrich --limit 500
+# Repeat with the exact --cursor printed by the previous batch until complete.
+```
+
+The opaque cursor binds every page to fixed row bounds and the active content
+digest, so a changed dataset is rejected rather than mixed into the run. This
+can replace or clear stale flow enrichment, recompute managed-PSL fields, update
+vendors explicitly proven to come from local OUI data, and rebuild affected
+search entries. It preserves legacy vendor values with unknown provenance and
+does not rewrite occurrence-time detections or claim that a newer dataset
+existed when an older event was observed.
 
 Bootstrap and verify:
 
@@ -186,7 +203,9 @@ authentication:
 Use the host's static/reserved LAN address and keep the firewall scoped to the
 trusted LAN. `config validate` rejects non-loopback without
 `operator_enabled`; `server run` also refuses to start until the credential is
-initialized. Authentication does not make public-internet exposure supported.
+initialized. Wildcard, unspecified, and public listen addresses are rejected
+even when authentication is enabled. Authentication does not make
+public-internet exposure supported.
 
 Browser login creates an expiring opaque session bounded by `session_ttl` and
 `max_sessions` (12 hours and eight sessions by default). The session token is
@@ -197,6 +216,29 @@ or revoke all sessions locally:
 ```bash
 overwatch auth revoke-sessions
 ```
+
+For REST-backed CLI work, establish a separate session directly from the CLI:
+
+```bash
+overwatch auth login
+overwatch assets list
+overwatch auth logout
+```
+
+`auth login` reads the password without echo and never accepts it through an
+argument, configuration value, or environment variable. The opaque session and
+CSRF value are written atomically to an instance-specific file beneath the OS
+user configuration directory. The containing directory is mode `0700` and the
+file is mode `0600`; the CLI rejects symlinks, oversized files, broader modes,
+unknown fields, malformed tokens, and credentials for another control plane.
+Logging in again atomically rotates the local credential. A failed remote
+logout retains it so the operator can retry; a successful logout revokes the
+server session before removing the file.
+
+For short-lived automation, `OVERWATCH_SESSION_TOKEN`,
+`OVERWATCH_SESSION_USER_AGENT`, and `OVERWATCH_CSRF_TOKEN` remain an explicit
+override. Supply the exact bound User-Agent and keep these bearer-equivalent
+values out of arguments, logs, and configuration files.
 
 ## macOS replay-only and live-capture builds
 
@@ -302,8 +344,31 @@ storage.
 After validating Suricata's merged configuration, ingest its stable EVE path:
 
 ```bash
+# One bounded import that exits at EOF:
 overwatch sensor run --suricata /var/log/suricata/eve-overwatch.json
+
+# Or a long-running, rotation-aware service input:
+overwatch sensor run --suricata-follow /var/log/suricata/eve-overwatch.json
 ```
+
+Follow mode checkpoints completed records under the configured sensor spool's
+`adapter-state` directory. A checkpoint advances only after the event crosses
+the durable spool boundary. A crash between that write and the atomic
+checkpoint update can replay an event, but deterministic event IDs make the
+control-plane write idempotent. The follower retains an incomplete final line
+until it receives a newline, drains a renamed inode before opening the new
+stable path, and recovers an uncompressed rotated sibling by file identity
+after restart. Same-inode truncation is detected by size and a bounded prefix
+fingerprint; rename plus reopen remains the loss-resistant rotation method.
+If malformed-record quarantine cannot be committed, follow mode stops without
+advancing that record's checkpoint instead of silently skipping it.
+
+Install the supplied logrotate profile only after reviewing its Suricata PID
+path, user/group, and log path. It renames the file and sends SIGHUP so Suricata
+reopens the stable path, following the
+[Suricata rotation guidance](https://docs.suricata.io/en/suricata-8.0.2/output/log-rotation.html).
+Exercise a real rotation and confirm both the final record in the renamed file
+and the first record in the new file arrive before relying on the service.
 
 The adapter supports `alert`, `flow`, `dns`, `tls`, `quic`, `anomaly`, `stats`,
 `dhcp`, and metadata-only `fileinfo`. Malformed lines are counted and
@@ -357,8 +422,11 @@ unsupported until mTLS enrollment ships.
 ## Container note
 
 The Dockerfile packages the unprivileged control plane and Nmap client. It does
-not package privileged packet capture. The control plane defaults to loopback.
-An explicitly published non-loopback container port must use initialized
-operator authentication and a trusted HTTPS name/address. Keep PostgreSQL
-private and do not port-forward or publish the control plane through a public
-ingress.
+not package privileged packet capture. The control plane defaults to loopback,
+so the image is a release artifact rather than a standalone `docker run -p`
+appliance. A reachable container deployment must assign a fixed private
+RFC1918/ULA address, set `OVERWATCH_LISTEN_ADDRESS` to that exact address, mount
+an appropriate configuration/certificate, and use initialized operator
+authentication with a matching trusted HTTPS name/address. Wildcard and public
+binds are rejected. Keep PostgreSQL private and do not port-forward or publish
+the control plane through a public ingress.

@@ -22,7 +22,8 @@ This is a safe failure. Return to `127.0.0.1:7842`, apply migrations, and run
 `overwatch auth set-password`. Then enable `authentication.operator_enabled`,
 set one explicit LAN listen address, and set the matching HTTPS
 `public_base_url`. `auth status` must report initialized before `server run`
-will accept the LAN bind.
+will accept the LAN bind. Wildcard, unspecified, public, and link-local
+addresses are always rejected; use the host's explicit RFC1918 or ULA address.
 
 If the password is forgotten, run `auth set-password` from a trusted local
 terminal with database access. It replaces the Argon2id credential and revokes
@@ -35,6 +36,12 @@ certificate, and permits first-party cookies. The session cookie is Secure and
 will not work over HTTP. A changed browser user agent, expiration, password
 change, logout, or `auth revoke-sessions` invalidates the session. Clear only
 the Overwatch site cookies and log in again; do not weaken cookie flags.
+
+For CLI requests, run `overwatch auth login` against the same configured
+`public_base_url`. A 401 includes that recovery instruction. Login rotates the
+owner-only per-instance credential atomically. If `auth logout` reports a
+network or server failure, the local credential is deliberately retained so
+the revocation can be retried.
 
 ## Web console is unavailable
 
@@ -109,9 +116,17 @@ credentialed/non-HTTPS URL.
 last-known-good copy. Run a successful import/update to refresh the deadline.
 
 `dataset update` does not know how to authenticate to licensed feeds; download
-those separately and use `dataset import`. Restart the server after replacing
-ASN, OUI, or cloud ranges. The managed PSL file is lifecycle state only in v1.2;
-runtime normalization uses the PSL embedded in the pinned Go dependency.
+those separately and use `dataset import`. The running server checks ASN, OUI,
+managed PSL, and cloud files every 30 seconds and activates them only as a
+complete validated generation. A reload error retains the last-known-good
+generation. Snapshot reads and parsing are synchronous and byte/entry bounded;
+keep managed files on reliable local storage because the database activation
+timeout does not interrupt an individual filesystem read or parser call. Run
+`overwatch dataset re-enrich` repeatedly with its returned
+cursor when retained flow/domain and proven local-OUI asset context should be
+updated. A dataset-digest mismatch means the active inputs changed between
+pages; discard that cursor and deliberately start a fresh fixed-row-bound run.
+The command is not an automatic unlimited history rewrite.
 
 ## Scan is rejected
 
@@ -122,10 +137,12 @@ Check Nmap availability with `doctor`; passive observations do not imply a real
 scan ran. `arp-scan` is considered only for a fast, directly attached IPv4
 scope. Unavailable/inapplicable `arp-scan` falls back to Nmap; routed, IPv6,
 routine, thorough, and service-detection scans intentionally use Nmap. The scan
-record shows the effective backend and version. On macOS, also confirm the
-loaded server LaunchAgent has
-`/opt/homebrew/bin` or `/usr/local/bin` in `EnvironmentVariables.PATH`; GUI
-shell startup files do not populate a background LaunchAgent's environment.
+record shows the effective backend and version. IPv6 executions require an
+authorized IPv6 scope and use Nmap `-6`; mixed-family batches are rejected. On
+macOS, also confirm the loaded server launchd service has `/opt/homebrew/bin` or
+`/usr/local/bin` in `EnvironmentVariables.PATH`. Neither a per-user LaunchAgent
+nor the documented system LaunchDaemon inherits an interactive shell's startup
+files.
 
 ## Scan cancellation
 

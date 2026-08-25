@@ -88,6 +88,35 @@ database ingestion, and investigation correlation.
 go test -run '^$' -bench '^BenchmarkSuricataEVEParsing$' -benchmem -benchtime=100x ./internal/adapters
 ```
 
+## 1.3 control-plane ingestion measurements
+
+These results were captured on 2026-08-25 on the Apple M3 Max/macOS arm64
+development host with Go 1.27.0 and PostgreSQL 18.6. Each sub-benchmark used
+`b.N=1` and called the production `Store.Ingest` path sequentially over a local
+loopback database connection.
+
+| Production-path events | Timed batch | Effective rate | Go client allocation |
+|---:|---:|---:|---:|
+| 1,000 | 10.977 s | 91.10 events/s | 42,386,368 B/op, 756,826 allocs/op |
+| 10,000 | 2m15.884s | 73.59 events/s | 469,765,512 B/op, 8,200,485 allocs/op |
+| 100,000 | 58m30.489s | 28.49 events/s | 4,757,438,392 B/op, 82,719,494 allocs/op |
+
+```bash
+make benchmark-db-full
+```
+
+The timer includes validation, identity resolution, individual PostgreSQL
+transactions, flow/search persistence, baseline evaluation, detection
+deduplication, and investigation correlation. Schema reset and post-batch row,
+flow-key, recurring-detection, and correlation verification are outside the
+timer. The complete three-scale test took 60m58.626s on this host.
+
+This is not an HTTP or sensor-transport benchmark, a concurrent-sensor test, a
+sustained-rate claim, or a measurement of WAL volume, database RSS, checkpoint
+pressure, or retention work. It deliberately exposes the cost of the current
+one-transaction-per-aggregate control-plane path rather than extrapolating the
+much faster bounded sensor-aggregation benchmark.
+
 ## Bounded design
 
 - Sensor flow table capacity defaults to 2,048 entries and is configurable with
@@ -124,12 +153,14 @@ go test -run '^$' -bench '^BenchmarkSuricataEVEParsing$' -benchmem -benchtime=10
   MMDB traversal at 4,000,000 networks. Dataset HTTP updates have 30-second,
   redirect, response-size, and credential-free HTTPS limits.
 - SSE subscriptions have bounded channels; slow clients disconnect.
-- Broad suppression create/delete/expiry recomputation walks the finite retained
-  transaction snapshot in 200-investigation keyset pages and scores 16 cases at
-  a time. Each scoring group projects at most 257 distinct evidence identities
-  per case and 49,184 deduplicated candidate scope/value pairs; direct case
-  controls use an indexed targeted path. Per-query and process memory remain
-  bounded, while total broad-maintenance time still scales with case history.
+- Suppression create/delete/expiry recomputation selects only investigations
+  whose indexed evidence can contain the exact changed scope/value, then
+  rechecks the canonical composite match in Go. Candidate IDs are keyset-paged
+  200 at a time and scores are processed 16 cases at a time. Each scoring group
+  projects at most 257 distinct evidence identities per case and 49,184
+  deduplicated scope/value pairs. Per-query and process memory remain bounded;
+  total maintenance time scales with the matching population, not unrelated
+  retained history.
 - PostgreSQL pool defaults to 2 minimum and 12 maximum connections.
 
 ## Database behavior
@@ -172,9 +203,10 @@ but is not a historical analytics-scale benchmark.
 4. Nmap batch runtime history and dead-host cache hit rate on an explicitly
    authorized lab.
 5. Browser interaction and topology degradation at 1k, 10k, and 100k rows.
-6. End-to-end control-plane ingestion and correlation over 1k/10k/100k stored
-   flows, including transaction/WAL cost, rather than sensor aggregation alone.
+6. Concurrent multi-sensor control-plane ingestion with transaction/WAL, disk
+   latency, checkpoint, and retention pressure at representative sustained
+   rates rather than one sequential benchmark stream.
 
-Until those representative v1.2 measurements are recorded, the release makes
-no claim beyond a small trusted home network. Index/query tuning comes before
+The recorded v1.3 sequential control-plane measurements support only the small
+trusted-home-network scope. Index/query and measured batching work come before
 partitioning or new infrastructure.

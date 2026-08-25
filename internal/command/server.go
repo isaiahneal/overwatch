@@ -46,12 +46,21 @@ func runServer(parent context.Context, cfg config.Config) error {
 	if err := store.ConfigureGeoIP(cfg.Enrichment.GeoIP.DatabasePath, cfg.Enrichment.GeoIP.Source); err != nil {
 		return err
 	}
-	if err := store.ConfigureLocalEnrichment(cfg.Enrichment); err != nil {
-		return err
-	}
 	if err := postgres.Migrate(ctx, store.Pool()); err != nil {
 		return fmt.Errorf("apply migrations: %w", err)
 	}
+	if err := store.ConfigureLocalEnrichmentContext(ctx, cfg.Enrichment); err != nil {
+		return err
+	}
+	enrichmentReloadDone := make(chan struct{})
+	go func() {
+		defer close(enrichmentReloadDone)
+		runLocalEnrichmentReloadLoop(ctx, store, cfg.Enrichment, logger)
+	}()
+	defer func() {
+		stop()
+		<-enrichmentReloadDone
+	}()
 	reconciledScans, err := scheduler.ReconcileInterruptedScans(ctx, store, time.Now().UTC())
 	if err != nil {
 		return err
@@ -111,6 +120,29 @@ func runServer(parent context.Context, cfg config.Config) error {
 		}
 		logger.Info("Overwatch control plane stopped cleanly")
 		return nil
+	}
+}
+
+const localEnrichmentReloadInterval = 30 * time.Second
+
+func runLocalEnrichmentReloadLoop(ctx context.Context, store *postgres.Store, cfg config.Enrichment, logger *slog.Logger) {
+	ticker := time.NewTicker(localEnrichmentReloadInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			before := store.LocalEnrichmentGeneration()
+			if err := store.ConfigureLocalEnrichmentContext(ctx, cfg); err != nil {
+				logger.Error("local enrichment reload failed; retaining last-known-good generation", "generation", before, "error", err)
+				continue
+			}
+			after := store.LocalEnrichmentGeneration()
+			if after != before {
+				logger.Info("activated local enrichment generation", "previous_generation", before, "generation", after)
+			}
+		}
 	}
 }
 

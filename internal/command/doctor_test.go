@@ -33,10 +33,11 @@ func TestDoctorSensorTransportUsesConfiguredTLSCertificate(t *testing.T) {
 	server.TLS = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}}
 	server.StartTLS()
 	defer server.Close()
-	cfg.Sensor.ControlPlaneURL = server.URL
-
-	check := doctorSensorTransport(context.Background(), cfg)
-	if check.Status != "pass" {
-		t.Fatalf("doctor did not use configured TLS trust: %+v", check)
+	for _, controlPlaneURL := range []string{server.URL, server.URL + "/"} {
+		cfg.Sensor.ControlPlaneURL = controlPlaneURL
+		check := doctorSensorTransport(context.Background(), cfg)
+		if check.Status != "pass" {
+			t.Fatalf("doctor did not use configured TLS trust for %q: %+v", controlPlaneURL, check)
+		}
 	}
 }

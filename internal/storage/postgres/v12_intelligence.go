@@ -142,26 +142,33 @@ func (s *Store) updateBehavioralBaselines(ctx context.Context, tx pgx.Tx, event 
 	}
 	type observation struct {
 		dimension, value, ruleID, title string
+		historicalAliases               []string
 	}
 	values := []observation{}
 	if event.Transport != "" {
-		values = append(values, observation{"protocols", strings.ToLower(event.Transport), "network.new_protocol_for_asset", "New protocol for asset"})
+		values = append(values, observation{dimension: "protocols", value: strings.ToLower(event.Transport), ruleID: "network.new_protocol_for_asset", title: "New protocol for asset"})
 	}
 	if responder.Port > 0 {
-		values = append(values, observation{"remote-ports", fmt.Sprint(responder.Port), "network.new_remote_port_for_asset", "New remote port for asset"})
+		values = append(values, observation{dimension: "remote-ports", value: fmt.Sprint(responder.Port), ruleID: "network.new_remote_port_for_asset", title: "New remote port for asset"})
 	}
 	if net.ParseIP(responder.IP) != nil {
-		values = append(values, observation{"remote-destinations", responder.IP, "network.rare_destination", "Rare destination across the observed network"})
+		values = append(values, observation{dimension: "remote-destinations", value: responder.IP, ruleID: "network.rare_destination", title: "Rare destination across the observed network"})
 	}
 	domain := normalizeDomain(firstNonEmpty(metadataString(event.Metadata, "tls_server_name"), metadataString(event.Metadata, "quic_server_name"), responder.Hostname, metadataString(event.Metadata, "dns_question")))
 	if domain != "" {
-		_, domain, _ = domainParts(domain)
-		values = append(values, observation{"registrable-domains", domain, "network.new_domain_for_asset", "New domain for asset"})
+		managed, legacy := s.activeRegistrableDomainHints(ctx, domain)
+		if managed != "" {
+			aliases := []string{}
+			if legacy != "" && legacy != managed {
+				aliases = append(aliases, legacy)
+			}
+			values = append(values, observation{dimension: "registrable-domains", value: managed, ruleID: "network.new_domain_for_asset", title: "New domain for asset", historicalAliases: aliases})
+		}
 	}
 	if asn := metadataInt64(event.Metadata, "destination_asn"); asn > 0 {
-		values = append(values, observation{"destination-asns", fmt.Sprint(asn), "network.new_asn_for_asset", "New ASN for asset"})
+		values = append(values, observation{dimension: "destination-asns", value: fmt.Sprint(asn), ruleID: "network.new_asn_for_asset", title: "New ASN for asset"})
 	}
-	values = append(values, observation{"active-hours", fmt.Sprintf("%02d", event.ObservedAt.UTC().Hour()), "network.unusual_time_of_day", "Activity outside baseline hours"})
+	values = append(values, observation{dimension: "active-hours", value: fmt.Sprintf("%02d", event.ObservedAt.UTC().Hour()), ruleID: "network.unusual_time_of_day", title: "Activity outside baseline hours"})
 
 	const baselineWindow = 30 * 24 * time.Hour
 	for _, observed := range values {
@@ -194,6 +201,11 @@ func (s *Store) updateBehavioralBaselines(ctx context.Context, tx pgx.Tx, event 
 			windowStart = event.ObservedAt
 		}
 		prior := state.Values[observed.value]
+		for _, alias := range observed.historicalAliases {
+			if state.Values[alias] > prior {
+				prior = state.Values[alias]
+			}
+		}
 		if mature && prior == 0 && s.detectionEnabled(observed.ruleID) {
 			priorValues := baselineKeys(state.Values, 12)
 			metadata := map[string]any{"surface": "network", "baseline_dimension": observed.dimension, "baseline_window_start": windowStart, "baseline_window": baselineWindow.String(), "baseline_sample_count": sampleCount, "prior_values": priorValues, "new_value": observed.value, "baseline_mature": true, "flow_id": flowID, "destination_ip": responder.IP, "destination_port": responder.Port, "subject": observed.value}
@@ -488,6 +500,12 @@ func correlateInvestigation(ctx context.Context, tx pgx.Tx, detectionID, ruleID,
 		why = title
 	}
 	correlationKey := investigationCorrelationKey(ruleID, assetID, destination, metadata, occurredAt)
+	// One shared transaction lock covers the initial match and the later
+	// evidence-wide score recomputation. Keep the common order advisory lock ->
+	// suppression rows -> investigation rows; candidate loops must not reacquire it.
+	if err := lockSuppressionCorrelation(ctx, tx); err != nil {
+		return err
+	}
 	suppressed, err := matchSuppression(ctx, tx, ruleID, assetID, destination, metadata, correlationKey, currentPolicyTime(ctx))
 	if err != nil {
 		return err
@@ -525,7 +543,7 @@ func correlateInvestigation(ctx context.Context, tx pgx.Tx, detectionID, ruleID,
 		return err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO search_entries(resource_type,resource_id,title,subtitle,route,terms,occurred_at) VALUES('investigation',$1,$2,$3,$4,$5,$6)
-		ON CONFLICT(resource_type,resource_id) DO UPDATE SET title=EXCLUDED.title,subtitle=EXCLUDED.subtitle,terms=EXCLUDED.terms,occurred_at=GREATEST(search_entries.occurred_at,EXCLUDED.occurred_at)`, investigationID, title, destination, "#investigations?inspect="+investigationID, boundedSearchTerms(investigationID, title, destination, assetID, ruleID, metadataSearchTerms(metadata)), occurredAt)
+		ON CONFLICT(resource_type,resource_id) DO UPDATE SET title=EXCLUDED.title,subtitle=EXCLUDED.subtitle,route=EXCLUDED.route,terms=EXCLUDED.terms,occurred_at=GREATEST(search_entries.occurred_at,EXCLUDED.occurred_at)`, investigationID, title, destination, "#investigations?id="+investigationID, boundedSearchTerms(investigationID, title, destination, assetID, ruleID, metadataSearchTerms(metadata)), occurredAt)
 	return err
 }
 

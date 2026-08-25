@@ -34,10 +34,12 @@ breakdown, confidence, correlation key, time range, evidence timeline, and
 recommended actions. The score is not a probability. Suppressions are durable,
 audited controls over specific scopes; disabling one does not delete evidence.
 
-Important v1.2 routes are:
+Important intelligence routes are:
 
 ```text
 GET    /api/v1/search?q=...&limit=...
+GET    /api/v1/flows/{id}
+GET    /api/v1/alerts/{id}
 GET    /api/v1/investigations
 GET    /api/v1/investigations/{id}
 POST   /api/v1/investigations/{id}/acknowledge|resolve|reopen
@@ -47,12 +49,19 @@ GET    /api/v1/suppressions
 POST   /api/v1/suppressions
 DELETE /api/v1/suppressions/{id}
 GET    /api/v1/datasets
+GET    /api/v1/scans/{id}
 GET    /api/v1/scans/{id}/diff
 GET    /api/v1/privacy
 GET    /api/v1/auth/session
 POST   /api/v1/auth/login
 POST   /api/v1/auth/logout
 ```
+
+Search results use canonical console routes of the form
+`#assets?id=...`, `#flows?id=...`, `#alerts?id=...`,
+`#investigations?id=...`, or `#scans?id=...`. Exact retained-resource GETs
+let those routes render an item even when it is older than the bounded list
+shown on initial page load.
 
 The exact request/response schemas, enum values, limits, and error responses are
 authoritative in OpenAPI. Errors use a stable envelope:
@@ -89,14 +98,20 @@ and missing/incorrect tokens are rejected. There is no default token.
 
 The local `auth status`, `auth set-password`, and `auth revoke-sessions`
 commands operate directly against configured PostgreSQL. Other CLI commands use
-the REST API. When operator auth is enabled, that client recognizes
-`OVERWATCH_SESSION_TOKEN` as the `overwatch_session` cookie value and
-`OVERWATCH_CSRF_TOKEN` for unsafe methods. Because sessions are client-bound,
-set `OVERWATCH_SESSION_USER_AGENT` to the exact User-Agent that created that
-session. These are short-lived bearer-equivalent
+the REST API. `overwatch auth login` reads the password without echo, establishes
+a session using the stable `Overwatch-CLI/1` client identity, and atomically
+stores the opaque session and CSRF values in a bounded owner-only per-instance
+file beneath the OS user configuration directory. It never prints either
+secret. `overwatch auth logout` revokes that session before removing the file;
+remote failures leave the file intact for an explicit retry.
+
+For ephemeral automation, `OVERWATCH_SESSION_TOKEN` remains an explicit
+override as the `overwatch_session` cookie value, with
+`OVERWATCH_CSRF_TOKEN` for unsafe methods and
+`OVERWATCH_SESSION_USER_AGENT` set to the exact identity that created the
+session. Partial overrides fail closed. These are short-lived bearer-equivalent
 secrets: pass them only through a protected process environment, never shell
-arguments/logs/configuration, and revoke them after use. The CLI does not
-perform interactive login or print browser HttpOnly cookies in v1.2.
+arguments, logs, or configuration, and revoke them after use.
 
 SSE messages are authenticated and invalidation-oriented: clients receive an
 event type and bounded JSON envelope, then refetch the canonical REST resource.

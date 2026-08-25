@@ -36,9 +36,29 @@ func (s *Store) Ingest(ctx context.Context, event contracts.Event) (storage.Inge
 	if rawAdvertisingIdentifierPresent(event.Metadata) {
 		return storage.IngestResult{}, errors.New("raw advertising identifiers are forbidden at the storage boundary")
 	}
+	unenrichedEvent := event
 	event, localEnrichment, err := s.applyLocalEnrichment(event)
 	if err != nil {
 		return storage.IngestResult{}, fmt.Errorf("apply local enrichment: %w", err)
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return storage.IngestResult{}, fmt.Errorf("begin ingestion: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	localEnrichment.activationCurrent, err = lockLocalEnrichmentActivation(ctx, tx, localEnrichment.activationOrder, localEnrichment.datasetDigest)
+	if err != nil {
+		return storage.IngestResult{}, err
+	}
+	ctx = withLocalEnrichmentCurrent(ctx, localEnrichment.activationCurrent)
+	if !localEnrichment.activationCurrent {
+		metadata := make(map[string]any, len(unenrichedEvent.Metadata)+4)
+		for key, value := range unenrichedEvent.Metadata {
+			metadata[key] = value
+		}
+		unenrichedEvent.Metadata = metadata
+		deriveInfrastructureMetadata(unenrichedEvent, metadata)
+		event = unenrichedEvent
 	}
 	if firstNonEmpty(event.CommunityID, metadataString(event.Metadata, "community_id"), metadataString(event.Metadata, "community_flow_id")) == "" {
 		event.CommunityID = communityid.FlowV1(event.Source.IP, event.Destination.IP, event.Source.Port, event.Destination.Port, event.Transport)
@@ -47,11 +67,6 @@ func (s *Store) Ingest(ctx context.Context, event contracts.Event) (storage.Inge
 			event.Metadata["community_flow_id"] = event.CommunityID
 		}
 	}
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
-	if err != nil {
-		return storage.IngestResult{}, fmt.Errorf("begin ingestion: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
 
 	if _, err := tx.Exec(ctx, `INSERT INTO sensors(id,name,last_heartbeat,updated_at) VALUES($1,$1,$2,now()) ON CONFLICT(id) DO UPDATE SET last_heartbeat=GREATEST(sensors.last_heartbeat, EXCLUDED.last_heartbeat),updated_at=now()`, event.SensorID, event.ObservedAt); err != nil {
 		return storage.IngestResult{}, fmt.Errorf("ensure sensor: %w", err)
@@ -118,11 +133,17 @@ func (s *Store) Ingest(ctx context.Context, event contracts.Event) (storage.Inge
 			if err != nil {
 				return storage.IngestResult{}, err
 			}
-			if err := persistLocalFlowEnrichment(ctx, tx, result.FlowID, localEnrichment); err != nil {
-				return storage.IngestResult{}, err
+			persisted, persistErr := persistLocalFlowEnrichment(ctx, tx, result.FlowID, localEnrichment)
+			if persistErr != nil {
+				return storage.IngestResult{}, persistErr
+			}
+			if !localEnrichment.activationCurrent || !persisted || localEnrichment.enrichmentEndpointIP == "" {
+				if err := rebuildFlowSearchEntry(ctx, tx, result.FlowID); err != nil {
+					return storage.IngestResult{}, err
+				}
 			}
 		}
-		if err := ingestDomainEvidence(ctx, tx, event, "", result.FlowID); err != nil {
+		if err := s.ingestDomainEvidence(ctx, tx, event, "", result.FlowID, localEnrichment); err != nil {
 			return storage.IngestResult{}, err
 		}
 		if err := s.ingestProtocolEvidence(ctx, tx, event, "", result.FlowID); err != nil {
@@ -138,7 +159,7 @@ func (s *Store) Ingest(ctx context.Context, event contracts.Event) (storage.Inge
 		return result, nil
 	}
 
-	assetID, created, conflictAssetID, err := resolveAsset(ctx, tx, assetEvent)
+	assetID, created, conflictAssetID, err := resolveAsset(ctx, tx, assetEvent, localEnrichment)
 	if err != nil {
 		return storage.IngestResult{}, err
 	}
@@ -152,11 +173,17 @@ func (s *Store) Ingest(ctx context.Context, event contracts.Event) (storage.Inge
 		if err != nil {
 			return storage.IngestResult{}, err
 		}
-		if err := persistLocalFlowEnrichment(ctx, tx, result.FlowID, localEnrichment); err != nil {
-			return storage.IngestResult{}, err
+		persisted, persistErr := persistLocalFlowEnrichment(ctx, tx, result.FlowID, localEnrichment)
+		if persistErr != nil {
+			return storage.IngestResult{}, persistErr
+		}
+		if !localEnrichment.activationCurrent || !persisted || localEnrichment.enrichmentEndpointIP == "" {
+			if err := rebuildFlowSearchEntry(ctx, tx, result.FlowID); err != nil {
+				return storage.IngestResult{}, err
+			}
 		}
 	}
-	if err := ingestDomainEvidence(ctx, tx, event, assetID, result.FlowID); err != nil {
+	if err := s.ingestDomainEvidence(ctx, tx, event, assetID, result.FlowID, localEnrichment); err != nil {
 		return storage.IngestResult{}, err
 	}
 	if err := s.ingestProtocolEvidence(ctx, tx, event, assetID, result.FlowID); err != nil {
@@ -259,9 +286,20 @@ func canonicalizeEventMACs(event contracts.Event) (contracts.Event, error) {
 	return event, nil
 }
 
-func resolveAsset(ctx context.Context, tx pgx.Tx, event contracts.Event) (assetID string, created bool, conflictAssetID string, err error) {
+func resolveAsset(ctx context.Context, tx pgx.Tx, event contracts.Event, localEnrichment localFlowEnrichment) (assetID string, created bool, conflictAssetID string, err error) {
 	normalizedMAC := strings.ToLower(event.Source.MAC)
 	deviceType, vendor := classifyDevice(event)
+	vendorSource := strings.TrimSpace(localEnrichment.assetVendorSource)
+	if !localEnrichment.activationCurrent {
+		vendorSource = ""
+	}
+	if vendorSource != "local-oui" {
+		if vendor != "" {
+			vendorSource = "observation"
+		} else {
+			vendorSource = ""
+		}
+	}
 	if normalizedMAC != "" {
 		err = tx.QueryRow(ctx, `SELECT asset_id FROM mac_addresses WHERE sensor_id=$1 AND address=$2`, event.SensorID, normalizedMAC).Scan(&assetID)
 		if err != nil && err != pgx.ErrNoRows {
@@ -286,11 +324,30 @@ func resolveAsset(ctx context.Context, tx pgx.Tx, event contracts.Event) (assetI
 			confidence = 0.95
 			reason = "Stable link-layer address observed directly by the sensor."
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO assets(id,display_name,device_type,vendor,identity_confidence,confidence_reason,first_seen,last_seen) VALUES($1,$2,$3,$4,$5,$6,$7,$7)`, assetID, displayName, deviceType, nullString(vendor), confidence, reason, event.ObservedAt); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO assets(id,display_name,device_type,vendor,vendor_source,local_oui_activation,identity_confidence,confidence_reason,first_seen,last_seen) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$9)`, assetID, displayName, deviceType, nullString(vendor), valueOr(vendorSource, "unknown"), localOUIActivation(vendorSource, localEnrichment.activationOrder), confidence, reason, event.ObservedAt); err != nil {
 			return "", false, "", fmt.Errorf("create asset: %w", err)
 		}
 	}
-	if _, err := tx.Exec(ctx, `UPDATE assets SET last_seen=GREATEST(last_seen,$2),device_type=CASE WHEN device_type='unknown' AND $3<>'unknown' THEN $3 ELSE device_type END,vendor=COALESCE(vendor,NULLIF($4,'')),version=version+1 WHERE id=$1`, assetID, event.ObservedAt, deviceType, vendor); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE assets SET
+		last_seen=GREATEST(last_seen,$2),
+		device_type=CASE WHEN device_type='unknown' AND $3<>'unknown' THEN $3 ELSE device_type END,
+		vendor=CASE
+			WHEN $5='local-oui' AND $6 AND local_oui_activation<=$7 AND (vendor IS NULL OR vendor_source='local-oui') THEN NULLIF($4,'')
+			WHEN $5<>'local-oui' AND $4<>'' AND (vendor IS NULL OR vendor_source='local-oui') THEN $4
+			ELSE vendor
+		END,
+		vendor_source=CASE
+			WHEN $5='local-oui' AND $6 AND local_oui_activation<=$7 AND (vendor IS NULL OR vendor_source='local-oui') THEN 'local-oui'
+			WHEN $5<>'local-oui' AND $4<>'' AND (vendor IS NULL OR vendor_source='local-oui') THEN $5
+			ELSE vendor_source
+		END,
+		local_oui_activation=CASE
+			WHEN $5='local-oui' AND $6 AND local_oui_activation<=$7 AND (vendor IS NULL OR vendor_source='local-oui') THEN $7
+			WHEN $5<>'local-oui' AND $4<>'' AND (vendor IS NULL OR vendor_source='local-oui') THEN 0
+			ELSE local_oui_activation
+		END,
+		version=version+1
+		WHERE id=$1`, assetID, event.ObservedAt, deviceType, vendor, vendorSource, localEnrichment.activationCurrent, localEnrichment.activationOrder); err != nil {
 		return "", false, "", fmt.Errorf("touch asset: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO asset_interfaces(id,asset_id,sensor_id,interface_name,first_seen,last_seen) VALUES($1,$2,$3,$4,$5,$5) ON CONFLICT(asset_id,sensor_id,interface_name) DO UPDATE SET last_seen=GREATEST(asset_interfaces.last_seen,EXCLUDED.last_seen)`, ids.New(), assetID, event.SensorID, event.Interface, event.ObservedAt); err != nil {
@@ -322,15 +379,17 @@ func resolveAsset(ctx context.Context, tx pgx.Tx, event contracts.Event) (assetI
 			}
 		}
 	}
-	searchTerms := boundedSearchTerms(assetID, event.Source.IP, normalizedMAC, event.Source.Hostname, deviceType, vendor, metadataSearchTerms(event.Metadata))
-	searchTitle := boundedString(firstNonEmpty(event.Source.Hostname, event.Source.IP, normalizedMAC, "Unknown asset"), 512)
-	searchSubtitle := boundedString(firstNonEmpty(vendor, deviceType), 1024)
-	if _, err := tx.Exec(ctx, `INSERT INTO search_entries(resource_type,resource_id,title,subtitle,route,terms,occurred_at)
-		VALUES('asset',$1,$2,$3,$4,$5,$6)
-		ON CONFLICT(resource_type,resource_id) DO UPDATE SET title=EXCLUDED.title,subtitle=EXCLUDED.subtitle,terms=left(search_entries.terms||' '||EXCLUDED.terms,8192),occurred_at=GREATEST(search_entries.occurred_at,EXCLUDED.occurred_at)`, assetID, searchTitle, searchSubtitle, "#assets?inspect="+assetID, searchTerms, event.ObservedAt); err != nil {
-		return "", false, "", fmt.Errorf("index asset search: %w", err)
+	if err := rebuildAssetSearchEntry(ctx, tx, assetID); err != nil {
+		return "", false, "", err
 	}
 	return assetID, created, conflictAssetID, nil
+}
+
+func localOUIActivation(vendorSource string, activation int64) int64 {
+	if vendorSource == "local-oui" {
+		return activation
+	}
+	return 0
 }
 
 func sourceRepresentsAsset(event contracts.Event) bool {
@@ -503,7 +562,7 @@ func upsertFlow(ctx context.Context, tx pgx.Tx, event contracts.Event) (string, 
 	}
 	flowSearchTerms := boundedSearchTerms(flowID, communityID, event.Source.IP, event.Source.MAC, event.Source.Hostname, event.Destination.IP, event.Destination.MAC, event.Destination.Hostname, event.JA4, metadataSearchTerms(event.Metadata))
 	_, err = tx.Exec(ctx, `INSERT INTO search_entries(resource_type,resource_id,title,subtitle,route,terms,occurred_at) VALUES('flow',$1,$2,$3,$4,$5,$6)
-		ON CONFLICT(resource_type,resource_id) DO UPDATE SET subtitle=EXCLUDED.subtitle,terms=EXCLUDED.terms,occurred_at=GREATEST(search_entries.occurred_at,EXCLUDED.occurred_at)`, flowID, "Flow "+strings.ToUpper(event.Transport), event.Source.IP+" → "+event.Destination.IP, "#flows?flow="+flowID, flowSearchTerms, lastSeen)
+		ON CONFLICT(resource_type,resource_id) DO UPDATE SET subtitle=EXCLUDED.subtitle,route=EXCLUDED.route,terms=EXCLUDED.terms,occurred_at=GREATEST(search_entries.occurred_at,EXCLUDED.occurred_at)`, flowID, "Flow "+strings.ToUpper(event.Transport), event.Source.IP+" → "+event.Destination.IP, "#flows?id="+flowID, flowSearchTerms, lastSeen)
 	if err != nil {
 		return "", fmt.Errorf("index flow search: %w", err)
 	}
@@ -695,7 +754,7 @@ func upsertDetectionWithMetadata(ctx context.Context, tx pgx.Tx, ruleID, title, 
 	}
 	alertTerms := boundedSearchTerms(alertID, detectionID, ruleID, title, severity, assetID, flowID, metadataSearchTerms(metadata))
 	if _, err := tx.Exec(ctx, `INSERT INTO search_entries(resource_type,resource_id,title,subtitle,route,terms,occurred_at) VALUES('alert',$1,$2,$3,$4,$5,$6)
-		ON CONFLICT(resource_type,resource_id) DO UPDATE SET title=EXCLUDED.title,subtitle=EXCLUDED.subtitle,terms=EXCLUDED.terms,occurred_at=GREATEST(search_entries.occurred_at,EXCLUDED.occurred_at)`, alertID, title, boundedString(ruleID+" · "+severity, 1024), "#alerts?inspect="+alertID, alertTerms, occurredAt); err != nil {
+		ON CONFLICT(resource_type,resource_id) DO UPDATE SET title=EXCLUDED.title,subtitle=EXCLUDED.subtitle,route=EXCLUDED.route,terms=EXCLUDED.terms,occurred_at=GREATEST(search_entries.occurred_at,EXCLUDED.occurred_at)`, alertID, title, boundedString(ruleID+" · "+severity, 1024), "#alerts?id="+alertID, alertTerms, occurredAt); err != nil {
 		return "", fmt.Errorf("index alert search: %w", err)
 	}
 	return alertID, nil

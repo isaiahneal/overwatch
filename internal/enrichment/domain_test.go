@@ -1,6 +1,7 @@
 package enrichment
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -30,6 +31,16 @@ func TestNormalizeDomainRejectsNonDomainsAndInvalidLabels(t *testing.T) {
 		if _, err := NormalizeDomain(raw); err == nil {
 			t.Fatalf("NormalizeDomain(%q) succeeded", raw)
 		}
+	}
+}
+
+func TestNormalizeDomainIdentifiesHostnameThatIsPublicSuffix(t *testing.T) {
+	result, err := NormalizeDomain("CO.UK.")
+	if !errors.Is(err, ErrDomainIsPublicSuffix) {
+		t.Fatalf("NormalizeDomain public suffix error=%v", err)
+	}
+	if result.NormalizedHostname != "co.uk" || result.PublicSuffix != "co.uk" || result.RegistrableDomain != "" || result.Subdomain != "" {
+		t.Fatalf("NormalizeDomain public suffix result=%+v", result)
 	}
 }
 

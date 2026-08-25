@@ -2,11 +2,16 @@ package postgres
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/isaiahneal/overwatch/internal/config"
+	"github.com/isaiahneal/overwatch/internal/storage"
+	"github.com/isaiahneal/overwatch/pkg/contracts"
 )
 
 type investigationRowFixture struct{}
@@ -50,6 +55,40 @@ func TestScanInvestigationInitializesRequiredCollections(t *testing.T) {
 	}
 }
 
+func TestCreateSuppressionRejectsMalformedCompoundMatch(t *testing.T) {
+	tests := []struct {
+		scope string
+		value string
+	}{
+		{scope: "asset-rule", value: "missing-delimiter"},
+		{scope: "asset-rule", value: "|rule-id"},
+		{scope: "asset-rule", value: "asset-id|"},
+		{scope: "asset-rule", value: "asset-id|rule-id|extra"},
+		{scope: "asset-destination", value: " asset-id|203.0.113.8"},
+		{scope: "asset-destination", value: "asset-id| 203.0.113.8"},
+	}
+	for _, test := range tests {
+		t.Run(test.scope+"/"+test.value, func(t *testing.T) {
+			_, err := (&Store{}).CreateSuppression(context.Background(), contracts.Suppression{
+				Scope:      test.scope,
+				MatchValue: test.value,
+				Reason:     "test malformed compound suppression",
+			})
+			if !errors.Is(err, storage.ErrInvalidInput) {
+				t.Fatalf("CreateSuppression error = %v, want ErrInvalidInput", err)
+			}
+		})
+	}
+}
+
+func TestValidCompoundSuppressionMatch(t *testing.T) {
+	for _, value := range []string{"asset-id|network.rare_destination", "asset-id|2001:db8::1"} {
+		if !validCompoundSuppressionMatch(value) {
+			t.Fatalf("valid compound suppression rejected: %q", value)
+		}
+	}
+}
+
 func TestFlowEndpointMarksOnlyMatchingLocalSensorAddressAsThisDevice(t *testing.T) {
 	store := &Store{
 		localSensorID: "sensor-local",
@@ -90,5 +129,28 @@ func TestConfigureThreatIntelligenceNormalizesCountryCodes(t *testing.T) {
 	store.ConfigureThreatIntelligence(config.ThreatIntelligence{WatchedCountryCodes: []string{"cn", " RU "}})
 	if !store.countryWatched("CN") || !store.countryWatched("ru") || store.countryWatched("US") {
 		t.Fatalf("watched countries=%#v", store.watchedCountries)
+	}
+}
+
+func TestDomainAttributionStateDoesNotInventWinnerForSharedAddress(t *testing.T) {
+	status, reason, candidates := domainAttributionState(domainAttributionSummary{candidates: 8, candidatesTruncated: true})
+	if status != "ambiguous" || candidates != 8 || !strings.Contains(reason, "At least eight") {
+		t.Fatalf("full evidence state=(%q,%q,%d)", status, reason, candidates)
+	}
+	status, reason, candidates = domainAttributionState(domainAttributionSummary{candidates: 2})
+	if status != "ambiguous" || candidates != 2 || reason == "" {
+		t.Fatalf("state=(%q,%q,%d)", status, reason, candidates)
+	}
+	status, _, candidates = domainAttributionState(domainAttributionSummary{candidates: 1, dnsSelected: true})
+	if status != "inferred" || candidates != 1 {
+		t.Fatalf("single DNS state=(%q,%d)", status, candidates)
+	}
+	status, _, _ = domainAttributionState(domainAttributionSummary{candidates: 8, candidatesTruncated: true, directSelected: true})
+	if status != "exact" {
+		t.Fatalf("direct protocol state=%q", status)
+	}
+	status, reason, candidates = domainAttributionState(domainAttributionSummary{})
+	if status != "unavailable" || reason == "" || candidates != 0 {
+		t.Fatalf("empty state=(%q,%q,%d)", status, reason, candidates)
 	}
 }

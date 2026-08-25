@@ -122,7 +122,7 @@ func TestV12UpgradeFromPriorMigrationPreservesHistory(t *testing.T) {
 		t.Fatalf("idempotent migration rerun: %v", err)
 	}
 	after, err := Status(ctx, store.Pool())
-	if err != nil || after.Current != 8 || len(after.Pending) != 0 {
+	if err != nil || after.Current != 12 || len(after.Pending) != 0 {
 		t.Fatalf("upgraded status=%+v err=%v", after, err)
 	}
 
@@ -487,6 +487,17 @@ func TestV12InboundNIDSCorrelationAndBoundedSearchRegistry(t *testing.T) {
 			t.Fatalf("search %q results=%+v err=%v", query, results, err)
 		}
 	}
+	// Some valid hexadecimal UUID segments, such as 1e5f, resemble scientific
+	// notation to PostgreSQL's text-search parser. Search must treat the lexemes
+	// already emitted by to_tsvector as data rather than parse them a second time.
+	const numericLikeUUID = "0927ed29-1e5f-46f5-8c44-919ffe8a01d7"
+	if _, err := store.Pool().Exec(ctx, `INSERT INTO search_entries(resource_type,resource_id,title,route,terms,occurred_at) VALUES('alert',$1,'Scientific-notation UUID regression','#alerts?id='||$1,$1,$2)`, numericLikeUUID, at); err != nil {
+		t.Fatal(err)
+	}
+	results, err := store.Search(ctx, numericLikeUUID, 20)
+	if err != nil || len(results) != 1 || results[0].ID != numericLikeUUID {
+		t.Fatalf("search scientific-notation UUID %q results=%+v err=%v", numericLikeUUID, results, err)
+	}
 	var assetTitleLength, assetSubtitleLength int
 	if err := store.Pool().QueryRow(ctx, `SELECT length(title),length(subtitle) FROM search_entries WHERE resource_type='asset' AND resource_id=$1`, first.AssetID).Scan(&assetTitleLength, &assetSubtitleLength); err != nil || assetTitleLength > 512 || assetSubtitleLength != 1024 {
 		t.Fatalf("runtime asset registry title=%d subtitle=%d err=%v", assetTitleLength, assetSubtitleLength, err)
@@ -696,17 +707,66 @@ func TestV12ClientScopedDNSAttributionHonorsTTLAndTLSPrecedence(t *testing.T) {
 	if _, err := store.Ingest(ctx, secondClientAResolution); err != nil {
 		t.Fatalf("ingest second same-client DNS resolution: %v", err)
 	}
+	latestRepeatedResolution := baseTime.Add(11 * time.Second)
+	for index := 0; index < 9; index++ {
+		repeated := makeEvent(fmt.Sprintf("dns-client-a-repeat-%d", index), clientAResolution.Source.MAC, clientAResolution.Source.IP, "192.168.50.1", uint16(50010+index), 53, baseTime.Add(time.Duration(index+3)*time.Second), map[string]any{"dns_question": "alpha.example.test", "dns_question_type": "A", "dns_resolutions": []map[string]any{{"domain": "alpha.example.test", "address": sharedAddress, "ttl": 60}}})
+		if _, err := store.Ingest(ctx, repeated); err != nil {
+			t.Fatalf("ingest repeated same-domain DNS resolution %d: %v", index, err)
+		}
+	}
 	multiDomainFlow := makeEvent("flow-client-a-multiple-domains", clientAResolution.Source.MAC, clientAResolution.Source.IP, sharedAddress, 51005, 443, baseTime.Add(32*time.Second), nil)
 	multiDomainFlow.Transport = "tcp"
-	if _, err := store.Ingest(ctx, multiDomainFlow); err != nil {
+	multiDomainResult, err := store.Ingest(ctx, multiDomainFlow)
+	if err != nil {
 		t.Fatalf("ingest multiple-domain flow: %v", err)
 	}
 	var alternatives, selected, shared int
-	if err := store.Pool().QueryRow(ctx, `SELECT count(*),count(*) FILTER (WHERE selected),count(*) FILTER (WHERE shared_destination) FROM domain_attribution_evidence WHERE event_id=$1`, multiDomainFlow.EventID).Scan(&alternatives, &selected, &shared); err != nil || alternatives != 2 || selected != 1 || shared != 2 {
+	if err := store.Pool().QueryRow(ctx, `SELECT count(*),count(*) FILTER (WHERE selected),count(*) FILTER (WHERE shared_destination) FROM domain_attribution_evidence WHERE event_id=$1`, multiDomainFlow.EventID).Scan(&alternatives, &selected, &shared); err != nil || alternatives != 2 || selected != 0 || shared != 2 {
 		t.Fatalf("multiple-domain attribution alternatives=%d selected=%d shared=%d err=%v", alternatives, selected, shared, err)
 	}
+	var copiedAlphaResolution time.Time
+	if err := store.Pool().QueryRow(ctx, `SELECT resolution_time FROM domain_attribution_evidence WHERE event_id=$1 AND normalized_domain='alpha.example.test'`, multiDomainFlow.EventID).Scan(&copiedAlphaResolution); err != nil || !copiedAlphaResolution.Equal(latestRepeatedResolution) {
+		t.Fatalf("copied alpha resolution=%s want=%s err=%v", copiedAlphaResolution, latestRepeatedResolution, err)
+	}
+	ambiguousPage, err := store.ListFlows(ctx, storage.ListOptions{Limit: 200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ambiguous *contracts.Flow
+	for index := range ambiguousPage.Items {
+		if ambiguousPage.Items[index].ID == multiDomainResult.FlowID {
+			ambiguous = &ambiguousPage.Items[index]
+			break
+		}
+	}
+	if ambiguous == nil || ambiguous.AttributionStatus != "ambiguous" || ambiguous.AttributionCandidates != 2 || len(ambiguous.Responder.Domains) != 0 {
+		t.Fatalf("ambiguous flow=%+v", ambiguous)
+	}
+	for index := 0; index < 10; index++ {
+		domain := fmt.Sprintf("overflow-%02d.example.test", index)
+		if _, err := store.Pool().Exec(ctx, `INSERT INTO domain_attribution_evidence(
+			id,flow_id,sensor_id,client_ip,observed_domain,normalized_domain,public_suffix,registrable_domain,resolved_ip,flow_time,attribution_source,confidence,basis,shared_destination)
+			VALUES($1,$2,$3,$4,$5,$5,'test','example.test',$6,$7,'client-scoped-dns',0.8,'full distinct evidence regression',true)`,
+			fmt.Sprintf("attribution-overflow-%02d", index), multiDomainResult.FlowID, multiDomainFlow.SensorID, multiDomainFlow.Source.IP, domain, sharedAddress, multiDomainFlow.ObservedAt.Add(time.Duration(index+1)*time.Millisecond)); err != nil {
+			t.Fatalf("insert overflow attribution %d: %v", index, err)
+		}
+	}
+	fullEvidencePage, err := store.ListFlows(ctx, storage.ListOptions{Limit: 200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index := range fullEvidencePage.Items {
+		if fullEvidencePage.Items[index].ID != multiDomainResult.FlowID {
+			continue
+		}
+		ambiguous = &fullEvidencePage.Items[index]
+		break
+	}
+	if ambiguous == nil || ambiguous.AttributionStatus != "ambiguous" || ambiguous.AttributionCandidates != 8 || !strings.Contains(ambiguous.AttributionReason, "At least eight") || len(ambiguous.Attributions) != 8 {
+		t.Fatalf("full-evidence ambiguous flow=%+v", ambiguous)
+	}
 
-	expiredFlow := makeEvent("flow-client-a-expired", clientAResolution.Source.MAC, clientAResolution.Source.IP, sharedAddress, 51003, 443, baseTime.Add(63*time.Second), nil)
+	expiredFlow := makeEvent("flow-client-a-expired", clientAResolution.Source.MAC, clientAResolution.Source.IP, sharedAddress, 51003, 443, baseTime.Add(73*time.Second), nil)
 	expiredFlow.Transport = "tcp"
 	if _, err := store.Ingest(ctx, expiredFlow); err != nil {
 		t.Fatal(err)
@@ -716,7 +776,8 @@ func TestV12ClientScopedDNSAttributionHonorsTTLAndTLSPrecedence(t *testing.T) {
 	tlsFlow := makeEvent("flow-client-a-tls", clientAResolution.Source.MAC, clientAResolution.Source.IP, sharedAddress, 51004, 443, baseTime.Add(40*time.Second), map[string]any{"tls_server_name": "exact.example.test"})
 	tlsFlow.Transport = "tcp"
 	tlsFlow.Destination.Hostname = "weaker-adapter.example.test"
-	if _, err := store.Ingest(ctx, tlsFlow); err != nil {
+	tlsResult, err := store.Ingest(ctx, tlsFlow)
+	if err != nil {
 		t.Fatal(err)
 	}
 	assertSelectedDomains(tlsFlow.EventID, []string{"exact.example.test"})
@@ -725,6 +786,29 @@ func TestV12ClientScopedDNSAttributionHonorsTTLAndTLSPrecedence(t *testing.T) {
 	if err := store.Pool().QueryRow(ctx, `SELECT attribution_source,confidence FROM domain_attribution_evidence WHERE event_id=$1 AND selected`, tlsFlow.EventID).Scan(&tlsSource, &tlsConfidence); err != nil || tlsSource != "tls-or-quic-server-name" || tlsConfidence != 0.99 {
 		t.Fatalf("TLS precedence source=%q confidence=%v err=%v", tlsSource, tlsConfidence, err)
 	}
+	newerTLSFlow := makeEvent("flow-client-a-tls-newer", clientAResolution.Source.MAC, clientAResolution.Source.IP, sharedAddress, 51004, 443, baseTime.Add(41*time.Second), map[string]any{"tls_server_name": "newer-exact.example.test"})
+	newerTLSFlow.Transport = "tcp"
+	newerTLSResult, err := store.Ingest(ctx, newerTLSFlow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if newerTLSResult.FlowID != tlsResult.FlowID {
+		t.Fatalf("newer direct evidence flow=%q want aggregated flow %q", newerTLSResult.FlowID, tlsResult.FlowID)
+	}
+	assertSelectedDomains(tlsFlow.EventID, nil)
+	assertSelectedDomains(newerTLSFlow.EventID, []string{"newer-exact.example.test"})
+	newestEndpointFlow := makeEvent("flow-client-a-endpoint-newest", clientAResolution.Source.MAC, clientAResolution.Source.IP, sharedAddress, 51004, 443, baseTime.Add(42*time.Second), nil)
+	newestEndpointFlow.Transport = "tcp"
+	newestEndpointFlow.Destination.Hostname = "newest-weaker.example.test"
+	newestEndpointResult, err := store.Ingest(ctx, newestEndpointFlow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if newestEndpointResult.FlowID != tlsResult.FlowID {
+		t.Fatalf("newer endpoint evidence flow=%q want aggregated flow %q", newestEndpointResult.FlowID, tlsResult.FlowID)
+	}
+	assertSelectedDomains(newestEndpointFlow.EventID, nil)
+	assertSelectedDomains(newerTLSFlow.EventID, []string{"newer-exact.example.test"})
 
 	ipv6Resolution := makeEvent("dns-client-v6", "02:00:00:00:50:0c", "fd00::10", "fd00::1", 52001, 53, baseTime, map[string]any{"dns_question": "ipv6.example.test", "dns_question_type": "AAAA", "dns_resolutions": []map[string]any{{"domain": "ipv6.example.test", "address": "2001:db8::77", "ttl": 120}}})
 	ipv6Resolution.IPVersion = 6
@@ -758,9 +842,9 @@ func TestV12ClientScopedDNSAttributionHonorsTTLAndTLSPrecedence(t *testing.T) {
 	}
 	assertHydratedDomains(51001, []string{"alpha.example.test"})
 	assertHydratedDomains(51002, []string{"bravo.example.test"})
-	assertHydratedDomains(51005, []string{"alpha-cdn.example.test"})
+	assertHydratedDomains(51005, nil)
 	assertHydratedDomains(51003, nil)
-	assertHydratedDomains(51004, []string{"exact.example.test"})
+	assertHydratedDomains(51004, []string{"newer-exact.example.test"})
 	assertHydratedDomains(52002, []string{"ipv6.example.test"})
 	if results, err := store.Search(ctx, "2001:db8::77", 20); err != nil || len(results) == 0 {
 		t.Fatalf("IPv6 global search results=%+v err=%v", results, err)

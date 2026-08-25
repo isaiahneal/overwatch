@@ -60,6 +60,8 @@ type Asset struct {
 	Version            int64              `json:"version"`
 	MergedIntoAssetID  *string            `json:"merged_into_asset_id"`
 	Role               string             `json:"role"`
+	VendorSource       string             `json:"vendor_source"`
+	LocalOuiActivation int64              `json:"local_oui_activation"`
 }
 
 type AssetInterface struct {
@@ -152,27 +154,28 @@ type DnsObservation struct {
 }
 
 type DomainAttributionEvidence struct {
-	ID                string             `json:"id"`
-	EventID           *string            `json:"event_id"`
-	FlowID            *string            `json:"flow_id"`
-	AssetID           *string            `json:"asset_id"`
-	SensorID          string             `json:"sensor_id"`
-	ClientIp          *netip.Addr        `json:"client_ip"`
-	ObservedDomain    string             `json:"observed_domain"`
-	NormalizedDomain  string             `json:"normalized_domain"`
-	PublicSuffix      string             `json:"public_suffix"`
-	RegistrableDomain string             `json:"registrable_domain"`
-	Subdomain         string             `json:"subdomain"`
-	ResolvedIp        netip.Addr         `json:"resolved_ip"`
-	ResolutionTime    pgtype.Timestamptz `json:"resolution_time"`
-	TtlSeconds        *int32             `json:"ttl_seconds"`
-	ExpiresAt         pgtype.Timestamptz `json:"expires_at"`
-	FlowTime          pgtype.Timestamptz `json:"flow_time"`
-	AttributionSource string             `json:"attribution_source"`
-	Confidence        float64            `json:"confidence"`
-	Basis             string             `json:"basis"`
-	Selected          bool               `json:"selected"`
-	SharedDestination bool               `json:"shared_destination"`
+	ID                   string             `json:"id"`
+	EventID              *string            `json:"event_id"`
+	FlowID               *string            `json:"flow_id"`
+	AssetID              *string            `json:"asset_id"`
+	SensorID             string             `json:"sensor_id"`
+	ClientIp             *netip.Addr        `json:"client_ip"`
+	ObservedDomain       string             `json:"observed_domain"`
+	NormalizedDomain     string             `json:"normalized_domain"`
+	PublicSuffix         string             `json:"public_suffix"`
+	RegistrableDomain    string             `json:"registrable_domain"`
+	Subdomain            string             `json:"subdomain"`
+	ResolvedIp           netip.Addr         `json:"resolved_ip"`
+	ResolutionTime       pgtype.Timestamptz `json:"resolution_time"`
+	TtlSeconds           *int32             `json:"ttl_seconds"`
+	ExpiresAt            pgtype.Timestamptz `json:"expires_at"`
+	FlowTime             pgtype.Timestamptz `json:"flow_time"`
+	AttributionSource    string             `json:"attribution_source"`
+	Confidence           float64            `json:"confidence"`
+	Basis                string             `json:"basis"`
+	Selected             bool               `json:"selected"`
+	SharedDestination    bool               `json:"shared_destination"`
+	ManagedPslActivation int64              `json:"managed_psl_activation"`
 }
 
 type DomainResolution struct {
@@ -236,19 +239,30 @@ type Flow struct {
 	FlushReason       string             `json:"flush_reason"`
 }
 
+type FlowDomainAttributionHead struct {
+	FlowID           string             `json:"flow_id"`
+	NormalizedDomain string             `json:"normalized_domain"`
+	EvidenceID       string             `json:"evidence_id"`
+	Selected         bool               `json:"selected"`
+	Confidence       float64            `json:"confidence"`
+	FlowTime         pgtype.Timestamptz `json:"flow_time"`
+}
+
 type FlowEnrichment struct {
-	FlowID          string             `json:"flow_id"`
-	Asn             *int64             `json:"asn"`
-	AsnOrganization string             `json:"asn_organization"`
-	NetworkPrefix   *netip.Prefix      `json:"network_prefix"`
-	CloudProvider   string             `json:"cloud_provider"`
-	CloudService    string             `json:"cloud_service"`
-	CloudRegion     string             `json:"cloud_region"`
-	SourceDataset   string             `json:"source_dataset"`
-	DatasetVersion  string             `json:"dataset_version"`
-	Confidence      float64            `json:"confidence"`
-	MatchBasis      string             `json:"match_basis"`
-	EnrichedAt      pgtype.Timestamptz `json:"enriched_at"`
+	FlowID                    string             `json:"flow_id"`
+	Asn                       *int64             `json:"asn"`
+	AsnOrganization           string             `json:"asn_organization"`
+	NetworkPrefix             *netip.Prefix      `json:"network_prefix"`
+	CloudProvider             string             `json:"cloud_provider"`
+	CloudService              string             `json:"cloud_service"`
+	CloudRegion               string             `json:"cloud_region"`
+	SourceDataset             string             `json:"source_dataset"`
+	DatasetVersion            string             `json:"dataset_version"`
+	Confidence                float64            `json:"confidence"`
+	MatchBasis                string             `json:"match_basis"`
+	EnrichedAt                pgtype.Timestamptz `json:"enriched_at"`
+	EnrichmentEndpointIp      *netip.Addr        `json:"enrichment_endpoint_ip"`
+	LocalEnrichmentActivation int64              `json:"local_enrichment_activation"`
 }
 
 type Hostname struct {
@@ -350,6 +364,13 @@ type Ja4Observation struct {
 	FirstSeen         pgtype.Timestamptz `json:"first_seen"`
 	LastSeen          pgtype.Timestamptz `json:"last_seen"`
 	OccurrenceCount   int64              `json:"occurrence_count"`
+}
+
+type LocalEnrichmentActivationState struct {
+	Singleton       bool               `json:"singleton"`
+	ActivationOrder int64              `json:"activation_order"`
+	DatasetDigest   string             `json:"dataset_digest"`
+	ActivatedAt     pgtype.Timestamptz `json:"activated_at"`
 }
 
 type MacAddress struct {

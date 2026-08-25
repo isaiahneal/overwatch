@@ -331,6 +331,8 @@ func (cfg Config) Validate() error {
 		ip := net.ParseIP(host)
 		if host == "" || (ip == nil && !strings.EqualFold(host, "localhost")) {
 			problems = append(problems, errors.New("server.listen_address must use an explicit IP address or localhost"))
+		} else if ip != nil && !trustedListenAddress(ip) {
+			problems = append(problems, errors.New("server.listen_address must be loopback or private RFC1918/ULA; wildcard and public binds are not supported"))
 		}
 	}
 	if err == nil && !isLoopbackHost(host) && !cfg.Authentication.OperatorEnabled {
@@ -346,11 +348,11 @@ func (cfg Config) Validate() error {
 	if cfg.Server.TLSCertificateFile == "" || cfg.Server.TLSPrivateKeyFile == "" || cfg.Server.TLSCertificateFile == cfg.Server.TLSPrivateKeyFile {
 		problems = append(problems, errors.New("server TLS certificate and private key files must be distinct non-empty paths"))
 	}
-	if parsed, err := url.Parse(cfg.Server.PublicBaseURL); err != nil || parsed.Scheme != "https" || parsed.Host == "" {
-		problems = append(problems, errors.New("server.public_base_url must be an absolute HTTPS URL"))
+	if _, err := ParseControlPlaneOrigin(cfg.Server.PublicBaseURL); err != nil {
+		problems = append(problems, fmt.Errorf("server.public_base_url: %w", err))
 	}
-	if parsed, err := url.Parse(cfg.Sensor.ControlPlaneURL); err != nil || parsed.Scheme != "https" || parsed.Host == "" {
-		problems = append(problems, errors.New("sensor.control_plane_url must be an absolute HTTPS URL"))
+	if _, err := ParseControlPlaneOrigin(cfg.Sensor.ControlPlaneURL); err != nil {
+		problems = append(problems, fmt.Errorf("sensor.control_plane_url: %w", err))
 	}
 	if parsed, err := url.Parse(cfg.Database.URL); err != nil || (parsed.Scheme != "postgres" && parsed.Scheme != "postgresql") {
 		problems = append(problems, errors.New("database.url must be a PostgreSQL URL"))
@@ -421,6 +423,10 @@ func (cfg Config) Validate() error {
 	return errors.Join(problems...)
 }
 
+func trustedListenAddress(ip net.IP) bool {
+	return ip.IsLoopback() || ip.IsPrivate()
+}
+
 func isLoopbackHost(host string) bool {
 	if strings.EqualFold(host, "localhost") {
 		return true
@@ -429,9 +435,22 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// ParseControlPlaneOrigin accepts only the HTTPS origin forms used by the
+// control plane and CLI session bridge. API roots are fixed at /api/v1, so a
+// configured base path would be misleading rather than a supported prefix.
+func ParseControlPlaneOrigin(raw string) (*url.URL, error) {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.Opaque != "" || parsed.ForceQuery || parsed.RawPath != "" || strings.Contains(raw, "#") || (parsed.Path != "" && parsed.Path != "/") {
+		return nil, errors.New("must be an absolute HTTPS origin without credentials, query, fragment, ambiguous escaping, or a non-root path")
+	}
+	return parsed, nil
+}
+
 func (cfg Config) Redacted() Config {
 	copy := cfg
+	copy.Server.PublicBaseURL = redactURL(copy.Server.PublicBaseURL)
 	copy.Database.URL = redactURL(copy.Database.URL)
+	copy.Sensor.ControlPlaneURL = redactURL(copy.Sensor.ControlPlaneURL)
 	copy.Authentication.SensorTokens = map[string]string{}
 	if len(copy.HostIntelligence.WatchPaths) > 0 {
 		copy.HostIntelligence.WatchPaths = []string{"[configured paths redacted]"}
@@ -441,11 +460,11 @@ func (cfg Config) Redacted() Config {
 
 func redactURL(raw string) string {
 	parsed, err := url.Parse(raw)
-	if err != nil {
+	if err != nil || parsed.Scheme == "" || parsed.Opaque != "" || (parsed.Host == "" && parsed.Scheme != "postgres" && parsed.Scheme != "postgresql") {
 		return "[redacted-invalid-url]"
 	}
 	if parsed.User != nil {
-		parsed.User = url.UserPassword(parsed.User.Username(), "[redacted]")
+		parsed.User = nil
 	}
 	return parsed.String()
 }

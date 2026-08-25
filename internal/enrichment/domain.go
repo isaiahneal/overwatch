@@ -11,6 +11,10 @@ import (
 	"golang.org/x/net/publicsuffix"
 )
 
+// ErrDomainIsPublicSuffix reports a valid hostname whose complete name is a
+// prevailing public suffix and therefore has no registrable domain.
+var ErrDomainIsPublicSuffix = errors.New("domain is itself a public suffix")
+
 // DomainName is a normalized hostname plus its effective registrable domain.
 // SuffixICANN distinguishes PSL policy entries from private or unknown suffixes.
 type DomainName struct {
@@ -28,6 +32,20 @@ type DomainName struct {
 // NormalizeDomain applies IDNA Lookup normalization and the embedded Mozilla
 // Public Suffix List. It accepts hostnames, not URLs, IP addresses, or ports.
 func NormalizeDomain(raw string) (DomainName, error) {
+	return normalizeDomainWithSuffix(raw, publicsuffix.PublicSuffix)
+}
+
+// NormalizeDomainWithSuffixes applies the same strict IDNA and DNS validation
+// as NormalizeDomain while using an operator-managed Public Suffix List. A nil
+// database deliberately falls back to the embedded x/net list.
+func NormalizeDomainWithSuffixes(raw string, database *SuffixDatabase) (DomainName, error) {
+	if database == nil {
+		return NormalizeDomain(raw)
+	}
+	return normalizeDomainWithSuffix(raw, database.PublicSuffix)
+}
+
+func normalizeDomainWithSuffix(raw string, suffixFor func(string) (string, bool)) (DomainName, error) {
 	observed := strings.TrimSpace(raw)
 	if observed == "" {
 		return DomainName{}, errors.New("domain is empty")
@@ -56,19 +74,26 @@ func NormalizeDomain(raw string) (DomainName, error) {
 		return DomainName{}, errors.New("domain must be between 1 and 253 bytes")
 	}
 	labels := strings.Split(hostname, ".")
-	if len(labels) < 2 {
-		return DomainName{}, errors.New("domain must contain a registrable label and suffix")
-	}
 	for _, label := range labels {
 		if len(label) == 0 || len(label) > 63 || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
 			return DomainName{}, errors.New("domain contains an invalid label")
 		}
 	}
-	suffix, icann := publicsuffix.PublicSuffix(hostname)
-	registrable, err := publicsuffix.EffectiveTLDPlusOne(hostname)
-	if err != nil {
-		return DomainName{}, fmt.Errorf("determine registrable domain: %w", err)
+	suffix, icann := suffixFor(hostname)
+	if suffix == "" {
+		return DomainName{}, errors.New("determine registrable domain: public suffix is unavailable")
 	}
+	suffixLabels := strings.Count(suffix, ".") + 1
+	if len(labels) <= suffixLabels {
+		return DomainName{
+			ObservedHostname:   observed,
+			NormalizedHostname: hostname,
+			Hostname:           hostname,
+			PublicSuffix:       suffix,
+			SuffixICANN:        icann,
+		}, fmt.Errorf("determine registrable domain: %w: %q", ErrDomainIsPublicSuffix, hostname)
+	}
+	registrable := strings.Join(labels[len(labels)-suffixLabels-1:], ".")
 	subdomain := ""
 	if hostname != registrable {
 		subdomain = strings.TrimSuffix(hostname, "."+registrable)

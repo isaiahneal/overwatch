@@ -50,6 +50,32 @@ func TestSessionBridgeRequiresBoundUserAgent(t *testing.T) {
 	}
 }
 
+func TestProtectedMutationBodiesUseServerDerivedActor(t *testing.T) {
+	tests := []struct {
+		name string
+		body any
+		want string
+	}{
+		{name: "merge", body: mergeAssetRequest{TargetID: "asset-target", Reason: "same physical device"}, want: `{"target_id":"asset-target","reason":"same physical device"}`},
+		{name: "split", body: auditedReasonRequest{Reason: "separate physical device"}, want: `{"reason":"separate physical device"}`},
+		{name: "alert action", body: auditedReasonRequest{Reason: "Changed from Overwatch CLI"}, want: `{"reason":"Changed from Overwatch CLI"}`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			encoded, err := json.Marshal(test.body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(encoded) != test.want {
+				t.Fatalf("body = %s, want %s", encoded, test.want)
+			}
+			if bytes.Contains(encoded, []byte(`"actor"`)) {
+				t.Fatalf("body must not let the CLI choose an audit actor: %s", encoded)
+			}
+		})
+	}
+}
+
 func TestAPIJSONAcceptsValidScanDiffBeyondDefaultResponseLimit(t *testing.T) {
 	items := make([]contracts.ScanDifference, 10_000)
 	for index := range items {

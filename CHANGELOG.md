@@ -4,6 +4,32 @@ All notable changes to Overwatch are documented here.
 
 ## Unreleased
 
+## 1.3.0 — Operational Intelligence Hardening — 2026-08-25
+
+- Added a durable, rotation-aware Suricata EVE follower with atomic checkpoints,
+  partial-line handling, bounded malformed-record quarantine, rename draining,
+  truncation detection, and a loss-resistant logrotate profile.
+- Hot-loaded content-checked ASN, OUI, cloud, and managed Public Suffix List
+  files from bounded immutable snapshots as one atomic last-known-good
+  generation, plus fixed-row-bound, digest-bound historical re-enrichment that
+  replaces or clears proven local context and rebuilds search without rewriting
+  old detections.
+- Made shared-address DNS ambiguity explicit in the flow API and console instead
+  of selecting one same-client candidate as fact when several remain valid.
+- Added first-class CLI login/logout using non-echo password input, a stable
+  client identity, CSRF-aware expiring sessions, and atomic owner-only
+  per-instance credential files; wildcard and public server binds are rejected.
+- Added Nmap IPv6 execution with explicit `-6` handling and pre-execution
+  mixed-family rejection, while preserving bounded `arp-scan` selection for
+  directly attached IPv4 discovery.
+- Repaired exact legacy v1.2 migration-ledger variants through forward-only
+  integrity migrations and strengthened verification of every applied name,
+  checksum, version sequence, and required schema invariant.
+- Replaced broad suppression history rescoring with indexed candidate-only
+  recomputation while preserving exact expiration behavior and source evidence.
+- Removed the upstream duplicate-libpcap warning on Darwin and made every live
+  build assert linkage to Apple's system libpcap before succeeding.
+
 ## 1.2.0 — Home-Lab Intelligence Pass — 2026-08-25
 
 - Made sensor visibility explicit with persisted placement modes, independent

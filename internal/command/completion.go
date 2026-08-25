@@ -11,15 +11,15 @@ func runCompletion(environment Environment, args []string) int {
 	case "bash":
 		script = `# bash completion for Overwatch
 _overwatch_complete() {
-  local commands="version doctor config server sensor scan scans assets flows alerts export migrate retention completion help"
+	  local commands="version doctor config server sensor scan scans asset assets flows alerts investigation investigations suppressions dataset export migrate retention auth completion help"
   COMPREPLY=($(compgen -W "$commands" -- "${COMP_WORDS[COMP_CWORD]}"))
 }
 complete -F _overwatch_complete overwatch`
 	case "zsh":
 		script = `#compdef overwatch
-_arguments '1:command:(version doctor config server sensor scan scans assets flows alerts export migrate retention completion help)' '*::argument:->args'`
+	_arguments '1:command:(version doctor config server sensor scan scans asset assets flows alerts investigation investigations suppressions dataset export migrate retention auth completion help)' '*::argument:->args'`
 	case "fish":
-		script = `complete -c overwatch -f -n '__fish_use_subcommand' -a 'version doctor config server sensor scan scans assets flows alerts export migrate retention completion help'`
+		script = `complete -c overwatch -f -n '__fish_use_subcommand' -a 'version doctor config server sensor scan scans asset assets flows alerts investigation investigations suppressions dataset export migrate retention auth completion help'`
 	default:
 		return usageError(environment, "usage: overwatch completion <bash|zsh|fish>")
 	}

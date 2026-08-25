@@ -49,10 +49,10 @@ fingerprint, host metadata, and API input are untrusted.
 | Unbounded ingestion | Request/body caps, token bucket, schema/time validation, bounded SSE, bounded scanner queue, bounded sensor flow/spool state | Rate limiter is process-local and not a distributed quota (appropriate for one local server) |
 | Storage exhaustion | Spool byte maximum rejects newest evidence; output caps; retention job; disk warning in doctor | PostgreSQL disk quota/monitoring is an operator responsibility |
 | Log injection and secret leakage | Structured slog fields, sanitized request IDs, no request bodies/tokens logged, redacted config endpoint | External dependency logs must be reviewed separately |
-| Public control-plane exposure | Loopback default; non-loopback config requires enabled auth and server startup requires initialized credentials; HTTPS and firewall guidance; public ingress prohibited | Single-operator authentication is not public-internet hardening, and a firewall/reverse-proxy mistake can still increase attack surface |
+| Public control-plane exposure | Loopback default; wildcard/public listen addresses rejected; private RFC1918/ULA config requires enabled auth and server startup requires initialized credentials; HTTPS and firewall guidance; public ingress prohibited | Single-operator authentication is not public-internet hardening, and a firewall/reverse-proxy mistake can still increase attack surface |
 | Sensitive metadata leakage | Local storage, conservative extraction, domain redaction option, no cloud telemetry, AI disabled | Exports are plaintext and inherit destination filesystem permissions |
 | AI-provider leakage | AI configuration is rejected when enabled in this release; deterministic summaries only | Provider-neutral audited/redacted transmission is future work |
-| Dependency compromise | Exact Go/npm versions and npm lock; pinned PostgreSQL digest; CI audit and local govulncheck command; minimal container user | Container base image tags are not digest-pinned yet; SBOM tool unavailable in this environment |
+| Dependency compromise | Exact Go/npm versions and npm lock; Dockerfile build/runtime bases and the Compose PostgreSQL image are digest-pinned; CI audit and local govulncheck command; minimal container user | Pinned images still require deliberate digest refreshes; SBOM tool unavailable in this environment |
 
 ## HTTPS security posture
 

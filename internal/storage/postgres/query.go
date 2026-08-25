@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/netip"
 	"sort"
@@ -16,6 +17,37 @@ import (
 	"github.com/isaiahneal/overwatch/pkg/contracts"
 	"github.com/jackc/pgx/v5"
 )
+
+const flowAttributionSummaryQuery = `SELECT requested.flow_id,
+	bounded.candidates,bounded.candidates_truncated,
+	EXISTS(SELECT 1 FROM domain_attribution_evidence direct
+		WHERE direct.flow_id=requested.flow_id AND direct.selected
+			AND direct.attribution_source<>'client-scoped-dns' LIMIT 1),
+	EXISTS(SELECT 1 FROM domain_attribution_evidence dns
+		WHERE dns.flow_id=requested.flow_id AND dns.selected
+			AND dns.attribution_source='client-scoped-dns' LIMIT 1)
+	FROM unnest($1::text[]) AS requested(flow_id)
+	CROSS JOIN LATERAL (
+		SELECT LEAST(count(*),8)::integer AS candidates,count(*)>8 AS candidates_truncated
+		FROM (
+			SELECT normalized_domain FROM flow_domain_attribution_heads
+			WHERE flow_id=requested.flow_id ORDER BY normalized_domain LIMIT 9
+		) candidate_heads
+	) bounded`
+
+const flowAttributionRowsQuery = `SELECT d.id,requested.flow_id,d.observed_domain,d.normalized_domain,
+	d.public_suffix,d.registrable_domain,d.subdomain,host(d.resolved_ip),COALESCE(host(d.client_ip),''),
+	d.resolution_time,d.expires_at,d.flow_time,d.attribution_source,d.confidence,d.basis,d.selected,d.shared_destination
+	FROM unnest($1::text[]) WITH ORDINALITY AS requested(flow_id,request_rank)
+	JOIN LATERAL (
+		SELECT evidence_id,selected,confidence,flow_time
+		FROM flow_domain_attribution_heads
+		WHERE flow_id=requested.flow_id
+		ORDER BY selected DESC,confidence DESC,flow_time DESC,evidence_id DESC LIMIT 8
+	) head ON true
+	JOIN domain_attribution_evidence d ON d.id=head.evidence_id
+	ORDER BY requested.request_rank,head.selected DESC,head.confidence DESC,
+		head.flow_time DESC,head.evidence_id DESC`
 
 func (s *Store) Summary(ctx context.Context) (contracts.Summary, error) {
 	var summary contracts.Summary
@@ -295,6 +327,31 @@ func (s *Store) ListFlows(ctx context.Context, options storage.ListOptions) (con
 	return page, rows.Err()
 }
 
+func (s *Store) GetFlow(ctx context.Context, flowID string) (contracts.Flow, error) {
+	var flow contracts.Flow
+	err := s.pool.QueryRow(ctx, `SELECT id,sensor_id,protocol,host(source_ip),source_port,host(destination_ip),destination_port,packets_forward,packets_reverse,bytes_forward,bytes_reverse,first_seen,last_seen,direction,host(initiator_ip),initiator_port,host(responder_ip),responder_port,initiator_inferred,COALESCE(community_id,''),partial,capture_complete,flush_reason FROM flows WHERE id=$1`, flowID).Scan(
+		&flow.ID, &flow.SensorID, &flow.Protocol, &flow.SourceIP, &flow.SourcePort, &flow.DestinationIP, &flow.DestinationPort, &flow.PacketsForward, &flow.PacketsReverse, &flow.BytesForward, &flow.BytesReverse, &flow.FirstSeen, &flow.LastSeen, &flow.Direction, &flow.InitiatorIP, &flow.InitiatorPort, &flow.ResponderIP, &flow.ResponderPort, &flow.InitiatorInferred, &flow.CommunityID, &flow.Partial, &flow.CaptureComplete, &flow.FlushReason,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return contracts.Flow{}, storage.ErrNotFound
+	}
+	if err != nil {
+		return contracts.Flow{}, fmt.Errorf("get flow: %w", err)
+	}
+	if flow.InitiatorIP == flow.SourceIP && flow.InitiatorPort == flow.SourcePort {
+		flow.InitiatorPackets, flow.ResponderPackets = flow.PacketsForward, flow.PacketsReverse
+		flow.InitiatorBytes, flow.ResponderBytes = flow.BytesForward, flow.BytesReverse
+	} else {
+		flow.InitiatorPackets, flow.ResponderPackets = flow.PacketsReverse, flow.PacketsForward
+		flow.InitiatorBytes, flow.ResponderBytes = flow.BytesReverse, flow.BytesForward
+	}
+	flows := []contracts.Flow{flow}
+	if err := s.hydrateFlowEndpoints(ctx, flows); err != nil {
+		return contracts.Flow{}, err
+	}
+	return flows[0], nil
+}
+
 type endpointIdentity struct {
 	assetID, name, deviceType, vendor string
 }
@@ -344,16 +401,31 @@ func (s *Store) hydrateFlowEndpoints(ctx context.Context, flows []contracts.Flow
 	flowIDs := make([]string, len(flows))
 	flowIndex := make(map[string]int, len(flows))
 	flowDomains := make(map[string][]string, len(flows))
+	attributionSummaries := make(map[string]domainAttributionSummary, len(flows))
 	for index := range flows {
 		flowIDs[index] = flows[index].ID
 		flowIndex[flows[index].ID] = index
 		flows[index].Attributions = []contracts.DomainAttribution{}
 	}
-	attributionRows, err := s.pool.Query(ctx, `SELECT id,flow_id,observed_domain,normalized_domain,public_suffix,registrable_domain,subdomain,host(resolved_ip),COALESCE(host(client_ip),''),resolution_time,expires_at,flow_time,attribution_source,confidence,basis,selected,shared_destination
-		FROM (
-			SELECT d.*,row_number() OVER (PARTITION BY flow_id ORDER BY selected DESC,confidence DESC,flow_time DESC,id DESC) AS flow_rank
-			FROM domain_attribution_evidence d WHERE flow_id=ANY($1::text[])
-		) bounded WHERE flow_rank<=8 ORDER BY flow_id,flow_rank`, flowIDs)
+	summaryRows, err := s.pool.Query(ctx, flowAttributionSummaryQuery, flowIDs)
+	if err != nil {
+		return fmt.Errorf("summarize flow domain attributions: %w", err)
+	}
+	for summaryRows.Next() {
+		var flowID string
+		var summary domainAttributionSummary
+		if err := summaryRows.Scan(&flowID, &summary.candidates, &summary.candidatesTruncated, &summary.directSelected, &summary.dnsSelected); err != nil {
+			summaryRows.Close()
+			return fmt.Errorf("scan flow domain attribution summary: %w", err)
+		}
+		attributionSummaries[flowID] = summary
+	}
+	if err := summaryRows.Err(); err != nil {
+		summaryRows.Close()
+		return fmt.Errorf("iterate flow domain attribution summaries: %w", err)
+	}
+	summaryRows.Close()
+	attributionRows, err := s.pool.Query(ctx, flowAttributionRowsQuery, flowIDs)
 	if err != nil {
 		return fmt.Errorf("list flow domain attributions: %w", err)
 	}
@@ -379,14 +451,14 @@ func (s *Store) hydrateFlowEndpoints(ctx context.Context, flows []contracts.Flow
 		return fmt.Errorf("iterate flow domain attributions: %w", err)
 	}
 	attributionRows.Close()
-	enrichmentRows, err := s.pool.Query(ctx, `SELECT flow_id,COALESCE(asn,0),asn_organization,COALESCE(network_prefix::text,''),cloud_provider,cloud_service,cloud_region,source_dataset,dataset_version,confidence,match_basis FROM flow_enrichments WHERE flow_id=ANY($1::text[])`, flowIDs)
+	enrichmentRows, err := s.pool.Query(ctx, `SELECT flow_id,COALESCE(host(enrichment_endpoint_ip),''),COALESCE(asn,0),asn_organization,COALESCE(network_prefix::text,''),cloud_provider,cloud_service,cloud_region,source_dataset,dataset_version,confidence,match_basis FROM flow_enrichments WHERE flow_id=ANY($1::text[])`, flowIDs)
 	if err != nil {
 		return fmt.Errorf("list flow enrichments: %w", err)
 	}
 	for enrichmentRows.Next() {
 		var flowID string
 		var item contracts.FlowEnrichment
-		if err := enrichmentRows.Scan(&flowID, &item.ASN, &item.ASNOrganization, &item.NetworkPrefix, &item.CloudProvider, &item.CloudService, &item.CloudRegion, &item.SourceDataset, &item.DatasetVersion, &item.Confidence, &item.MatchBasis); err != nil {
+		if err := enrichmentRows.Scan(&flowID, &item.EndpointIP, &item.ASN, &item.ASNOrganization, &item.NetworkPrefix, &item.CloudProvider, &item.CloudService, &item.CloudRegion, &item.SourceDataset, &item.DatasetVersion, &item.Confidence, &item.MatchBasis); err != nil {
 			enrichmentRows.Close()
 			return fmt.Errorf("scan flow enrichment: %w", err)
 		}
@@ -400,11 +472,37 @@ func (s *Store) hydrateFlowEndpoints(ctx context.Context, flows []contracts.Flow
 	}
 	enrichmentRows.Close()
 	for index := range flows {
+		flows[index].AttributionStatus, flows[index].AttributionReason, flows[index].AttributionCandidates = domainAttributionState(attributionSummaries[flows[index].ID])
 		flows[index].Initiator = s.flowEndpoint(flows[index].SensorID, flows[index].InitiatorIP, flows[index].InitiatorPort, identities[flows[index].SensorID+"\x00"+flows[index].InitiatorIP], flowDomains[flows[index].ID+"\x00"+flows[index].InitiatorIP])
 		flows[index].Responder = s.flowEndpoint(flows[index].SensorID, flows[index].ResponderIP, flows[index].ResponderPort, identities[flows[index].SensorID+"\x00"+flows[index].ResponderIP], flowDomains[flows[index].ID+"\x00"+flows[index].ResponderIP])
 		flows[index].Intelligence = s.classifyFlow(flows[index])
 	}
 	return nil
+}
+
+type domainAttributionSummary struct {
+	candidates                                       int
+	candidatesTruncated, directSelected, dnsSelected bool
+}
+
+func domainAttributionState(summary domainAttributionSummary) (status, reason string, candidates int) {
+	candidates = summary.candidates
+	if summary.directSelected {
+		return "exact", "The hostname was observed directly on this flow by its protocol metadata source.", candidates
+	}
+	if summary.dnsSelected {
+		return "inferred", "One same-client DNS answer was valid for this address when the flow was observed.", candidates
+	}
+	if summary.candidatesTruncated {
+		return "ambiguous", "At least eight same-client names were valid for this shared address; none was chosen as fact.", candidates
+	}
+	if candidates > 1 {
+		return "ambiguous", "Several same-client names were valid for this shared address; none was chosen as fact.", candidates
+	}
+	if candidates == 1 {
+		return "unavailable", "A hostname candidate exists, but the evidence is not strong enough to attribute it to this endpoint.", candidates
+	}
+	return "unavailable", "Encrypted DNS, ECH, missing server names, or sensor placement left no attributable hostname.", 0
 }
 
 func (s *Store) flowEndpoint(sensorID, address string, port uint16, identity endpointIdentity, domains []string) contracts.FlowEndpoint {
@@ -498,6 +596,27 @@ func (s *Store) ListAlerts(ctx context.Context, options storage.ListOptions) (co
 	return page, rows.Err()
 }
 
+func (s *Store) GetAlert(ctx context.Context, alertID string) (contracts.Alert, error) {
+	var alert contracts.Alert
+	var evidence, metadata []byte
+	err := s.pool.QueryRow(ctx, `SELECT a.id,d.rule_id,d.title,d.severity,d.confidence,a.status,COALESCE(d.asset_id,''),d.why,d.recommendation,d.evidence,d.metadata,d.first_occurrence,d.last_occurrence,d.occurrence_count FROM alerts a JOIN detections d ON d.id=a.detection_id WHERE a.id=$1`, alertID).Scan(
+		&alert.ID, &alert.RuleID, &alert.Title, &alert.Severity, &alert.Confidence, &alert.Status, &alert.AssetID, &alert.Why, &alert.Recommendation, &evidence, &metadata, &alert.FirstOccurrence, &alert.LastOccurrence, &alert.OccurrenceCount,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return contracts.Alert{}, storage.ErrNotFound
+	}
+	if err != nil {
+		return contracts.Alert{}, fmt.Errorf("get alert: %w", err)
+	}
+	if err := json.Unmarshal(evidence, &alert.Evidence); err != nil {
+		return contracts.Alert{}, fmt.Errorf("decode alert evidence: %w", err)
+	}
+	if err := json.Unmarshal(metadata, &alert.Metadata); err != nil {
+		return contracts.Alert{}, fmt.Errorf("decode alert metadata: %w", err)
+	}
+	return alert, nil
+}
+
 func (s *Store) UpdateAlert(ctx context.Context, alertID, status, actor, reason string) (contracts.Alert, error) {
 	if status != "acknowledged" && status != "resolved" && status != "suppressed" && status != "open" {
 		return contracts.Alert{}, fmt.Errorf("invalid alert status %q", status)
@@ -522,16 +641,7 @@ func (s *Store) UpdateAlert(ctx context.Context, alertID, status, actor, reason 
 	if err := tx.Commit(ctx); err != nil {
 		return contracts.Alert{}, fmt.Errorf("commit alert update: %w", err)
 	}
-	page, err := s.ListAlerts(ctx, storage.ListOptions{Limit: 200})
-	if err != nil {
-		return contracts.Alert{}, err
-	}
-	for _, alert := range page.Items {
-		if alert.ID == alertID {
-			return alert, nil
-		}
-	}
-	return contracts.Alert{}, storage.ErrNotFound
+	return s.GetAlert(ctx, alertID)
 }
 
 func (s *Store) ListScans(ctx context.Context, options storage.ListOptions) (contracts.Page[contracts.ScanRun], error) {
@@ -556,6 +666,26 @@ func (s *Store) ListScans(ctx context.Context, options storage.ListOptions) (con
 		page.Items = append(page.Items, scan)
 	}
 	return page, rows.Err()
+}
+
+func (s *Store) GetScan(ctx context.Context, scanID string) (contracts.ScanRun, error) {
+	var scan contracts.ScanRun
+	var targets, exclusions, warnings, errorsJSON, optionsJSON []byte
+	err := s.pool.QueryRow(ctx, `SELECT id,sensor_id,initiator,profile,authorized_scope::text,actual_targets,exclusions,scanner_backend,scanner_backend_version,status,started_at,finished_at,target_count,batch_count,discovered_assets,warnings,errors,effective_options FROM scan_runs WHERE id=$1`, scanID).Scan(
+		&scan.ID, &scan.SensorID, &scan.Initiator, &scan.Profile, &scan.AuthorizedScope, &targets, &exclusions, &scan.ScannerBackend, &scan.ScannerVersion, &scan.Status, &scan.StartedAt, &scan.FinishedAt, &scan.TargetCount, &scan.BatchCount, &scan.Discovered, &warnings, &errorsJSON, &optionsJSON,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return contracts.ScanRun{}, storage.ErrNotFound
+	}
+	if err != nil {
+		return contracts.ScanRun{}, fmt.Errorf("get scan: %w", err)
+	}
+	_ = json.Unmarshal(targets, &scan.ActualTargets)
+	_ = json.Unmarshal(exclusions, &scan.Exclusions)
+	_ = json.Unmarshal(warnings, &scan.Warnings)
+	_ = json.Unmarshal(errorsJSON, &scan.Errors)
+	_ = json.Unmarshal(optionsJSON, &scan.EffectiveOptions)
+	return scan, nil
 }
 
 func (s *Store) SensorExists(ctx context.Context, sensorID string) (bool, error) {
@@ -626,7 +756,7 @@ func (s *Store) CreateScan(ctx context.Context, scan contracts.ScanRun) error {
 	if err != nil {
 		return fmt.Errorf("create scan: %w", err)
 	}
-	_, _ = s.pool.Exec(ctx, `INSERT INTO search_entries(resource_type,resource_id,title,subtitle,route,terms,occurred_at) VALUES('scan',$1,$2,$3,$4,$5,$6) ON CONFLICT(resource_type,resource_id) DO UPDATE SET subtitle=EXCLUDED.subtitle,terms=EXCLUDED.terms,occurred_at=EXCLUDED.occurred_at`, scan.ID, "Discovery scan "+scan.AuthorizedScope, scan.Status, "#scans?inspect="+scan.ID, strings.Join([]string{scan.ID, scan.SensorID, scan.Profile, scan.AuthorizedScope, backend, scan.ScannerVersion}, " "), scan.StartedAt)
+	_, _ = s.pool.Exec(ctx, `INSERT INTO search_entries(resource_type,resource_id,title,subtitle,route,terms,occurred_at) VALUES('scan',$1,$2,$3,$4,$5,$6) ON CONFLICT(resource_type,resource_id) DO UPDATE SET subtitle=EXCLUDED.subtitle,route=EXCLUDED.route,terms=EXCLUDED.terms,occurred_at=EXCLUDED.occurred_at`, scan.ID, "Discovery scan "+scan.AuthorizedScope, scan.Status, "#scans?id="+scan.ID, strings.Join([]string{scan.ID, scan.SensorID, scan.Profile, scan.AuthorizedScope, backend, scan.ScannerVersion}, " "), scan.StartedAt)
 	return nil
 }
 

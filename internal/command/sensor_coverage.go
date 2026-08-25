@@ -80,7 +80,7 @@ func runtimeSensorCapabilities(cfg config.Config, capability capture.Capability,
 				values = append(values, contracts.CapabilityPromiscuousCapture)
 			}
 		}
-	case "suricata":
+	case "suricata", "suricata-follow":
 		values = append(values,
 			contracts.CapabilitySuricataImport,
 			contracts.CapabilityDHCPObservation,
@@ -116,7 +116,7 @@ func effectiveCoverageMode(configured string, input string) contracts.CoverageMo
 		return contracts.CoverageUnknown
 	case "pcap":
 		return contracts.CoveragePCAPReplay
-	case "suricata", "zeek":
+	case "suricata", "suricata-follow", "zeek":
 		return contracts.CoverageAdapterImport
 	}
 	mode := contracts.CoverageMode(configured)

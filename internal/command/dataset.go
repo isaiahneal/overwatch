@@ -1,13 +1,13 @@
 package command
 
 import (
-	"bufio"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -26,7 +26,6 @@ import (
 	"github.com/isaiahneal/overwatch/internal/storage/postgres"
 	"github.com/isaiahneal/overwatch/pkg/contracts"
 	maxminddb "github.com/oschwald/maxminddb-golang/v2"
-	"golang.org/x/net/idna"
 )
 
 const (
@@ -117,6 +116,11 @@ func runDatasetCommand(ctx context.Context, environment Environment, cfg config.
 	}
 
 	action := args[0]
+	datasetName := ""
+	importPath := ""
+	updateAll := false
+	reenrichCursor := ""
+	reenrichLimit := postgres.MaxReenrichmentBatch
 	switch action {
 	case "list":
 		if len(args) != 1 {
@@ -126,22 +130,40 @@ func runDatasetCommand(ctx context.Context, environment Environment, cfg config.
 		if len(args) > 2 {
 			return datasetUsage(environment)
 		}
-		if len(args) == 2 && findDatasetSpec(specs, args[1]) == nil {
-			return unknownDataset(environment, args[1], jsonOutput)
+		if len(args) == 2 {
+			for index, value := range args {
+				if index == 1 {
+					datasetName = value
+				}
+			}
+			if findDatasetSpec(specs, datasetName) == nil {
+				return unknownDataset(environment, datasetName, jsonOutput)
+			}
 		}
 	case "import":
 		if len(args) != 3 {
 			return datasetUsage(environment)
 		}
-		if findDatasetSpec(specs, args[1]) == nil {
-			return unknownDataset(environment, args[1], jsonOutput)
+		datasetName, importPath = args[1], args[2]
+		if findDatasetSpec(specs, datasetName) == nil {
+			return unknownDataset(environment, datasetName, jsonOutput)
 		}
 	case "update":
 		if len(args) != 2 {
 			return datasetUsage(environment)
 		}
-		if args[1] != "--all" && findDatasetSpec(specs, args[1]) == nil {
-			return unknownDataset(environment, args[1], jsonOutput)
+		datasetName = args[1]
+		updateAll = datasetName == "--all"
+		if !updateAll && findDatasetSpec(specs, datasetName) == nil {
+			return unknownDataset(environment, datasetName, jsonOutput)
+		}
+	case "re-enrich":
+		flags := flag.NewFlagSet("dataset re-enrich", flag.ContinueOnError)
+		flags.SetOutput(environment.Stderr)
+		flags.StringVar(&reenrichCursor, "cursor", "", "resume cursor from the previous bounded batch")
+		flags.IntVar(&reenrichLimit, "limit", postgres.MaxReenrichmentBatch, "maximum flow, domain, and asset rows to process in this batch")
+		if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
+			return datasetUsage(environment)
 		}
 	default:
 		return datasetUsage(environment)
@@ -153,9 +175,34 @@ func runDatasetCommand(ctx context.Context, environment Environment, cfg config.
 		return ExitUnavailable
 	}
 	defer store.Close()
-	if err := postgres.Migrate(ctx, store.Pool()); err != nil {
+	if err := requireCurrentSchema(ctx, store.Pool()); err != nil {
 		fmt.Fprintln(environment.Stderr, err)
 		return ExitUnavailable
+	}
+	if action == "re-enrich" {
+		if err := store.ConfigureLocalEnrichmentContext(ctx, cfg.Enrichment); err != nil {
+			fmt.Fprintln(environment.Stderr, err)
+			return ExitUnavailable
+		}
+		result, err := store.ReenrichHistory(ctx, reenrichCursor, reenrichLimit)
+		if err != nil {
+			fmt.Fprintln(environment.Stderr, err)
+			if errors.Is(err, postgres.ErrInvalidReenrichmentInput) {
+				return ExitUsage
+			}
+			return ExitUnavailable
+		}
+		if jsonOutput {
+			writePrettyJSON(environment.Stdout, result)
+		} else {
+			fmt.Fprintf(environment.Stdout, "Re-enrichment batch: %d flows examined, %d updated, %d cleared; %d domain rows updated; %d OUI assets examined, %d updated, %d cleared (generation %d).\n", result.ExaminedFlows, result.UpdatedFlows, result.ClearedFlows, result.UpdatedDomains, result.ExaminedAssets, result.UpdatedAssets, result.ClearedAssets, result.ActiveGeneration)
+			if result.Complete {
+				fmt.Fprintln(environment.Stdout, "Historical re-enrichment is complete.")
+			} else {
+				fmt.Fprintf(environment.Stdout, "Resume with: overwatch dataset re-enrich --cursor %s\n", result.NextCursor)
+			}
+		}
+		return ExitOK
 	}
 
 	stored, err := store.ListDatasets(ctx)
@@ -171,8 +218,8 @@ func runDatasetCommand(ctx context.Context, environment Environment, cfg config.
 	switch action {
 	case "list", "status":
 		states := configuredDatasetStates(specs, storedByName)
-		if action == "status" && len(args) == 2 {
-			state := states[indexDatasetSpec(specs, args[1])]
+		if action == "status" && datasetName != "" {
+			state := states[indexDatasetSpec(specs, datasetName)]
 			if jsonOutput {
 				writePrettyJSON(environment.Stdout, state)
 			} else {
@@ -187,13 +234,13 @@ func runDatasetCommand(ctx context.Context, environment Environment, cfg config.
 		}
 		return ExitOK
 	case "import":
-		spec := *findDatasetSpec(specs, args[1])
-		state, attemptErr := importDataset(ctx, store, spec, storedByName[spec.Name], args[2], time.Now().UTC())
+		spec := *findDatasetSpec(specs, datasetName)
+		state, attemptErr := importDataset(ctx, store, spec, storedByName[spec.Name], importPath, time.Now().UTC())
 		result := newDatasetActionResult(spec.Name, "import", state, attemptErr)
 		return printDatasetAction(environment, result, jsonOutput)
 	case "update":
-		if args[1] != "--all" {
-			spec := *findDatasetSpec(specs, args[1])
+		if !updateAll {
+			spec := *findDatasetSpec(specs, datasetName)
 			state, attemptErr := updateDataset(ctx, store, spec, storedByName[spec.Name], time.Now().UTC())
 			result := newDatasetActionResult(spec.Name, "update", state, attemptErr)
 			return printDatasetAction(environment, result, jsonOutput)
@@ -222,7 +269,7 @@ func runDatasetCommand(ctx context.Context, environment Environment, cfg config.
 }
 
 func datasetUsage(environment Environment) int {
-	return usageError(environment, "usage: overwatch dataset <list|status [name]|update <name>|update --all|import <name> <path>>")
+	return usageError(environment, "usage: overwatch dataset <list|status [name]|update <name>|update --all|import <name> <path>|re-enrich [--cursor value] [--limit 1..500]>")
 }
 
 func unknownDataset(environment Environment, name string, jsonOutput bool) int {
@@ -361,7 +408,9 @@ func importDataset(ctx context.Context, registry datasetRegistry, spec datasetSp
 	if err := registry.UpsertDataset(ctx, state); err != nil {
 		return rollbackDatasetReplacement(spec, previous, attemptedAt, replacement, fmt.Errorf("record imported dataset state: %w", err))
 	}
-	replacement.finalize()
+	if err := replacement.finalize(); err != nil {
+		return state, fmt.Errorf("finalize imported dataset replacement: %w", err)
+	}
 	return state, nil
 }
 
@@ -405,7 +454,9 @@ func updateDataset(ctx context.Context, registry datasetRegistry, spec datasetSp
 	if err := registry.UpsertDataset(ctx, state); err != nil {
 		return rollbackDatasetReplacement(spec, previous, attemptedAt, replacement, fmt.Errorf("record downloaded dataset state: %w", err))
 	}
-	replacement.finalize()
+	if err := replacement.finalize(); err != nil {
+		return state, fmt.Errorf("finalize downloaded dataset replacement: %w", err)
+	}
 	return state, nil
 }
 
@@ -450,7 +501,9 @@ func replaceDatasetAtomically(ctx context.Context, spec datasetSpec, source io.R
 	if err != nil {
 		return datasetValidation{}, err
 	}
-	replacement.finalize()
+	if err := replacement.finalize(); err != nil {
+		return replacement.validation, fmt.Errorf("finalize dataset replacement: %w", err)
+	}
 	return replacement.validation, nil
 }
 
@@ -461,14 +514,20 @@ type datasetReplacement struct {
 	finalized   bool
 }
 
-func (replacement *datasetReplacement) finalize() {
+func (replacement *datasetReplacement) finalize() error {
 	if replacement == nil || replacement.finalized {
-		return
+		return nil
 	}
 	if replacement.backupPath != "" {
-		_ = os.Remove(replacement.backupPath)
+		if err := os.Remove(replacement.backupPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err := datasetSyncDirectory(filepath.Dir(replacement.destination)); err != nil {
+			return fmt.Errorf("fsync dataset directory after recovery-file cleanup: %w", err)
+		}
 	}
 	replacement.finalized = true
+	return nil
 }
 
 func (replacement *datasetReplacement) rollback() error {
@@ -487,9 +546,14 @@ func (replacement *datasetReplacement) rollback() error {
 	if err != nil {
 		return err
 	}
+	if err := datasetSyncDirectory(filepath.Dir(replacement.destination)); err != nil {
+		return fmt.Errorf("fsync dataset directory after rollback: %w", err)
+	}
 	replacement.finalized = true
 	return nil
 }
+
+var datasetSyncDirectory = syncDirectory
 
 func beginDatasetReplacement(ctx context.Context, spec datasetSpec, source io.Reader) (*datasetReplacement, error) {
 	if spec.MaximumBytes <= 0 {
@@ -558,7 +622,14 @@ func beginDatasetReplacement(ctx context.Context, spec datasetSpec, source io.Re
 	}
 	committed = true
 	backupOwned = false
-	return &datasetReplacement{validation: validation, destination: destination, backupPath: backupPath}, nil
+	replacement := &datasetReplacement{validation: validation, destination: destination, backupPath: backupPath}
+	if err := datasetSyncDirectory(directory); err != nil {
+		if rollbackErr := replacement.rollback(); rollbackErr != nil {
+			return nil, errors.Join(fmt.Errorf("fsync dataset directory after replacement: %w", err), fmt.Errorf("restore previous dataset after directory sync failure: %w", rollbackErr))
+		}
+		return nil, fmt.Errorf("fsync dataset directory after replacement; restored previous dataset: %w", err)
+	}
+	return replacement, nil
 }
 
 func backupCurrentDataset(destination string, maximumBytes int64) (string, error) {
@@ -718,77 +789,11 @@ func validatePublicSuffixDataset(path string) (datasetValidation, error) {
 		return datasetValidation{}, err
 	}
 	defer file.Close()
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 4096), 64<<10)
-	seen := make(map[string]struct{})
-	var count int64
-	for lineNumber := 1; scanner.Scan(); lineNumber++ {
-		raw := scanner.Text()
-		if !utf8.ValidString(raw) {
-			return datasetValidation{}, fmt.Errorf("line %d is not valid UTF-8", lineNumber)
-		}
-		value := strings.TrimSpace(raw)
-		if value == "" || strings.HasPrefix(value, "//") {
-			continue
-		}
-		if comment := strings.Index(value, " //"); comment >= 0 {
-			value = strings.TrimSpace(value[:comment])
-		}
-		if value == "" {
-			continue
-		}
-		if len(strings.Fields(value)) != 1 {
-			return datasetValidation{}, fmt.Errorf("line %d contains whitespace inside a rule", lineNumber)
-		}
-		identity, err := validatePublicSuffixRule(value)
-		if err != nil {
-			return datasetValidation{}, fmt.Errorf("line %d: %w", lineNumber, err)
-		}
-		if _, duplicate := seen[identity]; duplicate {
-			return datasetValidation{}, fmt.Errorf("line %d duplicates an earlier rule", lineNumber)
-		}
-		seen[identity] = struct{}{}
-		count++
-		if count > datasetMaxPublicSuffixes {
-			return datasetValidation{}, fmt.Errorf("public suffix dataset exceeds %d rules", datasetMaxPublicSuffixes)
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return datasetValidation{}, fmt.Errorf("scan public suffix dataset: %w", err)
-	}
-	if count == 0 {
-		return datasetValidation{}, errors.New("public suffix dataset contains no rules")
-	}
-	return datasetValidation{Version: "public-suffix-list-v1", RecordCount: count}, nil
-}
-
-func validatePublicSuffixRule(raw string) (string, error) {
-	prefix := ""
-	rule := raw
-	if strings.HasPrefix(rule, "!") {
-		prefix = "!"
-		rule = strings.TrimPrefix(rule, "!")
-	} else if strings.HasPrefix(rule, "*.") {
-		prefix = "*."
-		rule = strings.TrimPrefix(rule, "*.")
-	}
-	if rule == "" || strings.Contains(rule, "*") || strings.Contains(rule, "!") || strings.HasPrefix(rule, ".") || strings.HasSuffix(rule, ".") {
-		return "", errors.New("invalid public suffix rule")
-	}
-	ascii, err := idna.Lookup.ToASCII(rule)
+	database, err := enrichment.ParsePublicSuffixList(file, datasetMaxPublicSuffixes)
 	if err != nil {
-		return "", fmt.Errorf("invalid internationalized domain: %w", err)
+		return datasetValidation{}, err
 	}
-	ascii = strings.ToLower(ascii)
-	if len(ascii) == 0 || len(ascii) > 253 {
-		return "", errors.New("public suffix rule is outside the DNS length bound")
-	}
-	for _, label := range strings.Split(ascii, ".") {
-		if len(label) == 0 || len(label) > 63 || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
-			return "", errors.New("public suffix rule contains an invalid DNS label")
-		}
-	}
-	return prefix + ascii, nil
+	return datasetValidation{Version: "public-suffix-list-v1", RecordCount: int64(database.Len())}, nil
 }
 
 func validateCloudRangesDataset(path string) (datasetValidation, error) {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -26,6 +27,126 @@ type testStore struct{ storage.Store }
 
 func (testStore) Summary(context.Context) (contracts.Summary, error) { return contracts.Summary{}, nil }
 func (testStore) Close()                                             {}
+
+type mutationErrorStore struct {
+	testStore
+	roleError        error
+	suppressionError error
+	mergeError       error
+	splitError       error
+}
+
+func (store mutationErrorStore) UpdateAssetRole(context.Context, string, string, string, string) (contracts.Asset, error) {
+	return contracts.Asset{}, store.roleError
+}
+
+func (store mutationErrorStore) CreateSuppression(context.Context, contracts.Suppression) (contracts.Suppression, error) {
+	return contracts.Suppression{}, store.suppressionError
+}
+
+func (store mutationErrorStore) MergeAssets(context.Context, string, string, string, string) (contracts.IdentityAction, error) {
+	return contracts.IdentityAction{}, store.mergeError
+}
+
+func (store mutationErrorStore) SplitAsset(context.Context, string, string, string) (contracts.IdentityAction, error) {
+	return contracts.IdentityAction{}, store.splitError
+}
+
+func TestMutationErrorsPreservePublicBoundary(t *testing.T) {
+	tests := []struct {
+		name       string
+		method     string
+		path       string
+		body       string
+		store      mutationErrorStore
+		wantStatus int
+		wantCode   string
+		publicText string
+		secretText string
+	}{
+		{
+			name: "role validation", method: http.MethodPatch, path: "/api/v1/assets/asset-1/role",
+			body:       `{"role":"unsupported","reason":"fixture"}`,
+			store:      mutationErrorStore{roleError: fmt.Errorf("%w: unsupported asset role", storage.ErrInvalidInput)},
+			wantStatus: http.StatusBadRequest, wantCode: "invalid_role", publicText: "unsupported asset role",
+		},
+		{
+			name: "role database failure", method: http.MethodPatch, path: "/api/v1/assets/asset-1/role",
+			body:       `{"role":"iot","reason":"fixture"}`,
+			store:      mutationErrorStore{roleError: errors.New("private role database detail")},
+			wantStatus: http.StatusInternalServerError, wantCode: "internal_error", secretText: "private role database detail",
+		},
+		{
+			name: "suppression validation", method: http.MethodPost, path: "/api/v1/suppressions",
+			body:       `{"scope":"rule","match_value":"network.test","reason":"fixture","confirm_permanent":true}`,
+			store:      mutationErrorStore{suppressionError: fmt.Errorf("%w: suppression failed validation", storage.ErrInvalidInput)},
+			wantStatus: http.StatusBadRequest, wantCode: "invalid_suppression", publicText: "suppression failed validation",
+		},
+		{
+			name: "suppression target missing", method: http.MethodPost, path: "/api/v1/suppressions",
+			body:       `{"scope":"investigation","match_value":"missing","reason":"fixture"}`,
+			store:      mutationErrorStore{suppressionError: storage.ErrNotFound},
+			wantStatus: http.StatusNotFound, wantCode: "not_found", publicText: "target investigation not found",
+		},
+		{
+			name: "suppression database failure", method: http.MethodPost, path: "/api/v1/suppressions",
+			body:       `{"scope":"rule","match_value":"network.test","reason":"fixture","confirm_permanent":true}`,
+			store:      mutationErrorStore{suppressionError: errors.New("private suppression database detail")},
+			wantStatus: http.StatusInternalServerError, wantCode: "internal_error", secretText: "private suppression database detail",
+		},
+		{
+			name: "merge validation", method: http.MethodPost, path: "/api/v1/assets/asset-1/merge",
+			body:       `{"target_id":"asset-2","reason":"fixture"}`,
+			store:      mutationErrorStore{mergeError: fmt.Errorf("%w: merge failed validation", storage.ErrInvalidInput)},
+			wantStatus: http.StatusBadRequest, wantCode: "invalid_identity", publicText: "merge failed validation",
+		},
+		{
+			name: "merge conflict", method: http.MethodPost, path: "/api/v1/assets/asset-1/merge",
+			body:       `{"target_id":"asset-2","reason":"fixture"}`,
+			store:      mutationErrorStore{mergeError: fmt.Errorf("%w: target is already merged", storage.ErrConflict)},
+			wantStatus: http.StatusConflict, wantCode: "identity_conflict", publicText: "target is already merged",
+		},
+		{
+			name: "merge database failure", method: http.MethodPost, path: "/api/v1/assets/asset-1/merge",
+			body:       `{"target_id":"asset-2","reason":"fixture"}`,
+			store:      mutationErrorStore{mergeError: errors.New("private merge database detail")},
+			wantStatus: http.StatusInternalServerError, wantCode: "internal_error", secretText: "private merge database detail",
+		},
+		{
+			name: "split conflict", method: http.MethodPost, path: "/api/v1/assets/asset-1/split",
+			body:       `{"reason":"fixture"}`,
+			store:      mutationErrorStore{splitError: fmt.Errorf("%w: asset is not currently merged", storage.ErrConflict)},
+			wantStatus: http.StatusConflict, wantCode: "identity_conflict", publicText: "asset is not currently merged",
+		},
+		{
+			name: "split database failure", method: http.MethodPost, path: "/api/v1/assets/asset-1/split",
+			body:       `{"reason":"fixture"}`,
+			store:      mutationErrorStore{splitError: errors.New("private split database detail")},
+			wantStatus: http.StatusInternalServerError, wantCode: "internal_error", secretText: "private split database detail",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			server := New(config.Default(), test.store, nil, events.NewBus(2), &telemetry.Metrics{}, slog.New(slog.NewJSONHandler(&logs, nil)))
+			request := httptest.NewRequest(test.method, "https://127.0.0.1:7842"+test.path, strings.NewReader(test.body))
+			request.Header.Set("Content-Type", "application/json")
+			response := httptest.NewRecorder()
+			server.Handler().ServeHTTP(response, request)
+			if response.Code != test.wantStatus || !strings.Contains(response.Body.String(), test.wantCode) || (test.publicText != "" && !strings.Contains(response.Body.String(), test.publicText)) {
+				t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+			}
+			if test.secretText != "" {
+				if strings.Contains(response.Body.String(), test.secretText) {
+					t.Fatalf("internal detail leaked in response: %s", response.Body.String())
+				}
+				if !strings.Contains(logs.String(), test.secretText) {
+					t.Fatalf("internal detail missing from structured log: %s", logs.String())
+				}
+			}
+		})
+	}
+}
 
 type sensorIdentityStore struct {
 	testStore
@@ -182,6 +303,7 @@ func TestQueryContractRejectsInvalidLimitsAndBlankSearch(t *testing.T) {
 		{path: "/api/v1/search", code: "invalid_search"},
 		{path: "/api/v1/search?q=", code: "invalid_search"},
 		{path: "/api/v1/search?q=%20%20", code: "invalid_search"},
+		{path: "/api/v1/search?q=" + strings.Repeat("x", maximumSearchQueryBytes+1), code: "invalid_search"},
 	}
 	for _, test := range tests {
 		t.Run(test.path, func(t *testing.T) {
@@ -241,7 +363,7 @@ func TestEmbeddedConsoleAndOpenAPIServeOutsideRepository(t *testing.T) {
 		t.Fatalf("embedded SPA fallback status=%d body=%s", spa.Code, spa.Body.String())
 	}
 	contract := request("/api/v1/openapi.yaml")
-	if contract.Code != http.StatusOK || contract.Header().Get("Content-Type") != "application/yaml" || !strings.Contains(contract.Body.String(), "openapi: 3.1.0") || !strings.Contains(contract.Body.String(), "version: 1.2.0") {
+	if contract.Code != http.StatusOK || contract.Header().Get("Content-Type") != "application/yaml" || !strings.Contains(contract.Body.String(), "openapi: 3.1.0") || !strings.Contains(contract.Body.String(), "version: 1.3.0") {
 		t.Fatalf("embedded OpenAPI status=%d type=%q body=%s", contract.Code, contract.Header().Get("Content-Type"), contract.Body.String())
 	}
 }

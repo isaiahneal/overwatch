@@ -1,6 +1,6 @@
 # Overwatch
 
-**Version 1.2.0 — Home-Lab Intelligence Pass**
+**Version 1.3.0 — Operational Intelligence Hardening**
 
 Overwatch is a local-first network detection, asset-intelligence, and
 observability platform for networks you own or are explicitly authorized to
@@ -88,9 +88,11 @@ the default; the quick start enables the login on that loopback origin. For
 trusted-LAN access, first initialize the operator password,
 then set `authentication.operator_enabled: true`, bind an explicit LAN address,
 and set the matching HTTPS `public_base_url`. Configuration validation and
-server startup reject an unauthenticated non-loopback deployment. The server
-generates a persistent local certificate on first start; trust only its public
-certificate or replace the pair with one issued by a CA your devices trust.
+server startup reject an unauthenticated non-loopback deployment; wildcard and
+public listen addresses are rejected even when authentication is enabled. The
+server generates a persistent local certificate on first start; trust only its
+public certificate or replace the pair with one issued by a CA your devices
+trust.
 
 A fresh operational database is intentionally empty. Configure a matching
 sensor token, declare the sensor's actual placement with `coverage_mode`, and
@@ -114,6 +116,7 @@ export OVERWATCH_SENSOR_TOKEN=...
 overwatch sensor run --pcap /path/to/authorized-capture.pcap
 overwatch sensor run --zeek /path/to/conn.log
 overwatch sensor run --suricata /path/to/eve.json
+overwatch sensor run --suricata-follow /var/log/suricata/eve-overwatch.json
 overwatch scan run <authorized-private-cidr> --profile routine
 overwatch assets list
 overwatch flows list
@@ -122,11 +125,14 @@ overwatch export assets
 overwatch retention run --dry-run
 overwatch auth status
 overwatch auth set-password
+overwatch auth login
+overwatch auth logout
 overwatch auth revoke-sessions
 overwatch dataset list
 overwatch dataset status asn
 overwatch dataset import oui /path/to/oui.csv
 overwatch dataset update --all
+overwatch dataset re-enrich --limit 500
 overwatch investigation list
 overwatch investigation show <id>
 overwatch investigation acknowledge <id>
@@ -141,8 +147,11 @@ Global flags (`--config`, `--json`) precede the command. The CLI uses stable
 exit codes: 0 success, 2 usage/configuration, 3 unavailable, 4 not found, and 5
 unauthorized. Dataset update requires a configured credential-free HTTPS source;
 use `dataset import` for licensed/authenticated downloads. With operator auth
-enabled, REST-backed CLI commands need an existing session/CSRF environment;
-see [API authentication](docs/api/README.md).
+enabled, run `overwatch auth login` once before REST-backed CLI commands. The
+password is read without echo and the resulting per-instance session is stored
+as a bounded owner-only file; `auth logout` revokes and removes it. Explicit
+session environment variables remain available for ephemeral automation; see
+[API authentication](docs/api/README.md).
 
 ## Why PostgreSQL 18
 
@@ -174,9 +183,10 @@ libpcap build path; see [Installation](docs/operations/installation.md).
 Overwatch is not coupled to Nmap. `scanner.Backend` is the internal boundary.
 For an eligible `fast` scan of one directly attached IPv4 network, Overwatch
 prefers an installed `arp-scan` and records its effective backend/version.
-Routed, IPv6, service-detection, routine, and thorough work uses Nmap. Missing or
-inapplicable `arp-scan` falls back to Nmap; an unexpected execution failure is
-reported rather than hidden. The sensor also performs
+Routed, IPv6, service-detection, routine, and thorough work uses Nmap. IPv6
+batches explicitly use Nmap's `-6` mode, and one execution never mixes address
+families. Missing or inapplicable `arp-scan` falls back to Nmap; an unexpected
+execution failure is reported rather than hidden. The sensor also performs
 passive ARP, IPv6 Neighbor Discovery, DHCP, DNS, mDNS, SSDP, TCP, and UDP/QUIC-
 shaped metadata normalization, while Zeek and Suricata adapters provide deeper
 telemetry paths. High-rate attack-surface scanners are deliberately not the
@@ -204,9 +214,14 @@ matching does not make per-flow hosted lookups.
 
 ASN, cloud, vendor, and geography matches are context—not benign/malicious
 verdicts or asset identity. Registrable domains are derived with Public Suffix
-List semantics rather than a last-two-label shortcut. In v1.2 that runtime list
-comes from the pinned `x/net/publicsuffix` module; the separately managed PSL
-file is validated/registered but not hot-loaded.
+List semantics rather than a last-two-label shortcut. The server hot-loads a
+validated managed PSL together with ASN, OUI, and cloud datasets as one atomic
+content-checked generation, retaining the last-known-good generation on any
+failed reload. Each input is read once into a bounded immutable snapshot, and
+the same bytes are hashed and parsed. `dataset re-enrich` applies the current
+generation within fixed retained row bounds in digest-bound resumable batches,
+can clear proven local matches that no longer exist, and rebuilds affected
+search entries.
 
 Domain attribution is evidence-scoped. Exact TLS or QUIC names outrank
 client-scoped DNS answers that are still within TTL; expired, cross-client, or
@@ -275,7 +290,7 @@ rejected at both validation and storage boundaries.
 | Host process/file monitoring | Yes | Yes | Bounded metadata and hash-only inspection; no arguments or file contents |
 | Executable memory mapping | Bounded sample | `/proc` maps | Platform-specific, partial coverage is explicit |
 | Live libpcap capture | Build tag | Build tag | Compiled separately; permissions, interface access, and actual visibility remain environment-specific |
-| Native AF_PACKET/eBPF | No | Deferred | Not implemented in 1.2 |
+| Native AF_PACKET/eBPF | No | Deferred | Not implemented in 1.3 |
 | Local control plane | Yes | Yes | Tested on macOS; CI matrix defined |
 | Remote mTLS sensor | Deferred | Deferred | Protobuf contract exists; JSON bearer transport is local-alpha only |
 
@@ -321,6 +336,7 @@ drawer, and fails on uncaught console errors.
 - [Upgrade guide](docs/operations/upgrade.md)
 - [Troubleshooting](docs/operations/troubleshooting.md)
 - [Known limitations](docs/operations/known-limitations.md)
+- [1.3.0 release notes](docs/releases/1.3.0.md)
 - [1.2.0 release notes](docs/releases/1.2.0.md)
 - [Suricata deployment profile](deploy/suricata/README.md)
 - [Legacy migration ledger](docs/rebuild/legacy-migration.md)
@@ -329,8 +345,9 @@ drawer, and fails on uncaught console errors.
 
 ## Security boundary
 
-The server binds to `127.0.0.1:7842` by default. A deliberate non-loopback bind
-requires operator authentication to be enabled and initialized. The single
+The server binds to `127.0.0.1:7842` by default. A deliberate private RFC1918 or
+ULA bind requires operator authentication to be enabled and initialized.
+Wildcard and public listen addresses are rejected. The single
 operator password is stored as an Argon2id encoded hash. Browser login creates
 a bounded, expiring opaque session; only token hashes are stored. The session
 cookie is `Secure`, `HttpOnly`, path `/`, and `SameSite=Strict`; state-changing

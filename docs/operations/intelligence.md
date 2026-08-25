@@ -1,6 +1,6 @@
 # Intelligence operator guide
 
-Overwatch 1.2 groups deterministic evidence into a small investigation queue.
+Overwatch 1.3 groups deterministic evidence into a small investigation queue.
 It does not train a model, call an AI provider, or assign statistical
 probability. Every operator-facing conclusion should remain traceable to
 persisted source, time, confidence, basis, and recommended verification.
@@ -33,7 +33,7 @@ Role changes retain previous/new role, authenticated actor, time, and optional
 reason in the asset timeline and audit trail. OUI, ports, and hostnames are
 evidence but never overwrite the operator role.
 
-The 1.2 baseline keeps at most 128 counted values per asset/dimension for:
+The behavioral baseline keeps at most 128 counted values per asset/dimension for:
 
 - Registrable domains.
 - Destination ASNs when local ASN evidence exists.
@@ -72,22 +72,33 @@ common benign explanations.
 Domain attribution follows an evidence hierarchy:
 
 1. Exact TLS or QUIC server name on the flow.
-2. DNS answer from the same sensor/client, before TTL expiration, and in a
-   bounded temporal window.
-3. Adapter-supplied hostname with its source confidence.
-4. Historical shared-IP relationship, retained only as weak/alternative
+2. Protocol server name supplied directly by an adapter.
+3. Responder or endpoint hostname supplied with the event.
+4. A single distinct DNS answer from the same sensor/client, before TTL
+   expiration and in a bounded temporal window. Multiple eligible names remain
+   ambiguous rather than producing a winner.
+5. Historical shared-IP relationship, retained only as weak/alternative
    context.
 
 The flow response retains the selected candidate and alternatives with
 observed/normalized hostname, public suffix, registrable domain, subdomain,
 resolved IP, client, resolution/expiration/flow time, source, confidence, basis,
-and shared-destination flag. SNI can override weaker DNS history. Attribution
-can correctly remain absent.
+and shared-destination flag. TLS/QUIC, adapter, and endpoint evidence override
+weaker DNS history. Attribution can correctly remain absent.
 
 ASN organization and prefix, OUI manufacturer, cloud provider/service/region,
 and approximate GeoIP are local dataset matches. They answer “what network or
 manufacturer context matched?” rather than “what application/user is this?” or
 “is this malicious?” AWS/Azure/GCP/Cloudflare ranges are especially shared.
+
+The active local-dataset digest and monotonic activation order are coordinated
+through PostgreSQL, not a process-local counter. Identical configured bytes
+reuse the current order across server and CLI processes; different bytes
+advance it. A process retaining an older snapshot can record the ordinary
+observation but cannot replace newer flow ASN/cloud context, a local-OUI vendor,
+or managed-PSL fields. Activating older bytes deliberately at a later time is a
+newer rollback activation and can be followed by explicit bounded historical
+re-enrichment; occurrence-time detections are not rewritten.
 
 Community ID links compatible flow evidence across sources but is not globally
 unique. Native TCP, UDP, and SCTP five-tuples receive the standard seed-zero v1
@@ -174,15 +185,17 @@ overwatch suppressions list
 Matching increments the durable count and sets the related investigation's
 priority to zero when a direct investigation control or every contributing
 signal is suppressed. Direct controls recompute only the identified case.
-Creating, removing, or expiring broader scopes recomputes retained
-investigations in bounded 200-row keyset batches so those scopes also affect
-already-correlated evidence. Scoring groups contain at most 16 cases and 257
-distinct evidence identities per case; only policy-relevant metadata is
-projected. A group joins at most 49,184 deduplicated scope/value candidates,
-each capped at 1,024 bytes, rather than loading the active suppression table.
-Expiry refresh retains at most 200 unique direct changes before falling back to
-the same full bounded walk. There is no investigation-count cutoff or
-unbounded active-suppression cache.
+Creating, removing, or expiring broader scopes selects only investigations whose
+indexed evidence can contain that exact scope/value. Candidate IDs are walked in
+bounded 200-row keyset pages and rechecked against the canonical Go matcher
+before scoring, so unrelated retained history is not touched. Scoring groups
+contain at most 16 cases and 257 distinct evidence identities per case; only
+policy-relevant metadata is projected. A group joins at most 49,184 deduplicated
+scope/value candidates, each capped at 1,024 bytes, rather than loading the
+active suppression table. Expiration disables and recomputes at most 200 unique
+scope/value changes per loop in the same transaction. Runtime scales with the
+matching population, with no investigation-count cutoff or unbounded active-
+suppression cache.
 Expired/disabled entries stop matching. No suppression deletes flows,
 detections, Suricata evidence, or historical investigations.
 
@@ -191,7 +204,9 @@ detections, Suricata evidence, or historical investigations.
 `fast` may select `arp-scan` only when every target is authorized IPv4 on one
 directly attached network and the executable/version probe succeeds. Otherwise
 Nmap is used. `routine`, `thorough`, routed, IPv6, and service-detection work
-always uses Nmap. The durable scan includes the effective backend and version.
+always uses Nmap. IPv6 executions include `-6`; mixed IPv4/IPv6 target batches
+are rejected rather than passed to one scanner process. The durable scan
+includes the effective backend and version.
 
 For the immediately previous comparable sensor/scope/profile scan, Overwatch
 persists new/missing/returned hosts, new/closed ports, service and version
@@ -206,7 +221,10 @@ overwatch scan diff <scan-id>
 
 Global search accepts at most 256 characters/eight terms and returns at most 200
 indexed resources. It is keyboard accessible on desktop and mobile. Search is
-prefix-oriented over a bounded registry, not an unbounded wildcard scan.
+prefix-oriented over a bounded registry, not an unbounded wildcard scan. Each
+asset, flow, alert, investigation, or scan result carries a canonical `id`
+route. The console resolves exact retained flow, alert, investigation, and scan
+detail independently of its bounded latest-items list.
 
 Asset timeline supports cursor pagination, RFC3339 `from`/`to`, and up to 16
 types. It currently unifies persisted observations, detections, role changes,

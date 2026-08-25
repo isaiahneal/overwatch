@@ -65,7 +65,7 @@ export function App() {
   const { session, logout, loggingOut } = useAuth();
   const [route, setRoute] = useState<RouteState>(() => routeFromHash());
   const page = route.page;
-  const selectedAsset = route.params.get('inspect') ?? undefined;
+  const selectedAsset = page === 'assets' ? (route.params.get('id') ?? undefined) : undefined;
   const [mobileNav, setMobileNav] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [suppressionInvestigation, setSuppressionInvestigation] = useState<Investigation>();
@@ -184,9 +184,9 @@ export function App() {
     });
   }, []);
 
-  const openAsset = (id: string) => updateRouteParams((params) => params.set('inspect', id));
+  const openAsset = (id: string) => navigate('assets', { id });
   const closeAsset = useCallback(
-    () => updateRouteParams((params) => params.delete('inspect')),
+    () => updateRouteParams((params) => params.delete('id')),
     [updateRouteParams],
   );
   const openAssetInNetwork = (id: string) => navigate('flows', { asset: id });
@@ -225,7 +225,7 @@ export function App() {
           </span>
           <span>
             <strong>Overwatch</strong>
-            <small>Overwatch · v1.2.0</small>
+            <small>Overwatch · v1.3.0</small>
           </span>
           <button
             type="button"
@@ -382,7 +382,11 @@ export function App() {
               key={`${route.params.get('asset') ?? ''}:${route.params.get('query') ?? ''}`}
               assetID={route.params.get('asset') ?? undefined}
               initialQuery={route.params.get('query') ?? undefined}
+              selectedID={route.params.get('id') ?? undefined}
               onClearAssetFilter={() => updateRouteParams((params) => params.delete('asset'))}
+              onSelect={(id) =>
+                updateRouteParams((params) => (id ? params.set('id', id) : params.delete('id')))
+              }
               onSelectAsset={openAsset}
             />
           )}
@@ -396,7 +400,14 @@ export function App() {
               onCreateSuppression={setSuppressionInvestigation}
             />
           )}
-          {page === 'alerts' && <AlertsPage />}
+          {page === 'alerts' && (
+            <AlertsPage
+              selectedID={route.params.get('id') ?? undefined}
+              onSelect={(id) =>
+                updateRouteParams((params) => (id ? params.set('id', id) : params.delete('id')))
+              }
+            />
+          )}
           {page === 'scans' && (
             <ScansPage
               selectedID={route.params.get('id') ?? undefined}

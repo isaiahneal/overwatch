@@ -59,6 +59,9 @@ func TestEffectiveCoverageAndRuntimeCapabilitiesFollowInput(t *testing.T) {
 	if got := effectiveCoverageMode(cfg.Sensor.CoverageMode, "suricata"); got != contracts.CoverageAdapterImport {
 		t.Fatalf("adapter coverage=%s", got)
 	}
+	if got := effectiveCoverageMode(cfg.Sensor.CoverageMode, "suricata-follow"); got != contracts.CoverageAdapterImport {
+		t.Fatalf("follow adapter coverage=%s", got)
+	}
 	got := runtimeSensorCapabilities(cfg, capability, "zeek", false)
 	if !reflect.DeepEqual(got, []contracts.SensorCapability{contracts.CapabilityZeekImport}) {
 		t.Fatalf("Zeek runtime capabilities=%v", got)

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net"
@@ -13,10 +14,10 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/isaiahneal/overwatch/internal/enrichment"
 	"github.com/isaiahneal/overwatch/internal/ids"
 	"github.com/isaiahneal/overwatch/pkg/contracts"
 	"github.com/jackc/pgx/v5"
-	"golang.org/x/net/publicsuffix"
 )
 
 // sharedDestinationAttributionQuery probes the ordered domain ranges on either
@@ -37,7 +38,7 @@ const sharedDestinationAttributionQuery = `SELECT
 		LIMIT 1
 	)`
 
-func ingestDomainEvidence(ctx context.Context, tx pgx.Tx, event contracts.Event, assetID, flowID string) error {
+func (s *Store) ingestDomainEvidence(ctx context.Context, tx pgx.Tx, event contracts.Event, assetID, flowID string, localEnrichment localFlowEnrichment) error {
 	type attribution struct {
 		address, domain, source, basis string
 		confidence                     float64
@@ -72,14 +73,28 @@ func ingestDomainEvidence(ctx context.Context, tx pgx.Tx, event contracts.Event,
 		if err != nil {
 			return fmt.Errorf("upsert domain resolution: %w", err)
 		}
-		publicSuffix, registrable, subdomain := domainParts(domain)
+		publicSuffix, registrable, subdomain := "", "", ""
+		managedPSLActivation := int64(0)
+		if localEnrichment.activationCurrent {
+			publicSuffix, registrable, subdomain = s.domainParts(domain)
+			managedPSLActivation = localEnrichment.activationOrder
+		}
 		shared := false
 		if candidate.basis == "" {
 			candidate.basis = "Hostname supplied by bounded adapter metadata"
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO domain_attribution_evidence(id,event_id,flow_id,asset_id,sensor_id,client_ip,observed_domain,normalized_domain,public_suffix,registrable_domain,subdomain,resolved_ip,resolution_time,ttl_seconds,expires_at,flow_time,attribution_source,confidence,basis,selected,shared_destination)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
-			ON CONFLICT(event_id,resolved_ip,normalized_domain,attribution_source) DO UPDATE SET confidence=GREATEST(domain_attribution_evidence.confidence,EXCLUDED.confidence),selected=domain_attribution_evidence.selected OR EXCLUDED.selected,flow_id=COALESCE(domain_attribution_evidence.flow_id,EXCLUDED.flow_id),asset_id=COALESCE(domain_attribution_evidence.asset_id,EXCLUDED.asset_id),shared_destination=domain_attribution_evidence.shared_destination OR EXCLUDED.shared_destination`, ids.New(), event.EventID, nullString(flowID), nullString(assetID), event.SensorID, nullString(clientIP), domain, publicSuffix, registrable, subdomain, address, candidate.resolutionTime, candidate.ttl, candidate.expiresAt, event.ObservedAt, source, confidence, candidate.basis, candidate.selected, shared)
+		_, err = tx.Exec(ctx, `INSERT INTO domain_attribution_evidence(id,event_id,flow_id,asset_id,sensor_id,client_ip,observed_domain,normalized_domain,public_suffix,registrable_domain,subdomain,resolved_ip,resolution_time,ttl_seconds,expires_at,flow_time,attribution_source,confidence,basis,selected,shared_destination,managed_psl_activation)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+			ON CONFLICT(event_id,resolved_ip,normalized_domain,attribution_source) DO UPDATE SET
+				confidence=GREATEST(domain_attribution_evidence.confidence,EXCLUDED.confidence),
+				selected=domain_attribution_evidence.selected OR EXCLUDED.selected,
+				flow_id=COALESCE(domain_attribution_evidence.flow_id,EXCLUDED.flow_id),
+				asset_id=COALESCE(domain_attribution_evidence.asset_id,EXCLUDED.asset_id),
+				shared_destination=domain_attribution_evidence.shared_destination OR EXCLUDED.shared_destination,
+				public_suffix=CASE WHEN $22 AND domain_attribution_evidence.managed_psl_activation<=EXCLUDED.managed_psl_activation THEN EXCLUDED.public_suffix ELSE domain_attribution_evidence.public_suffix END,
+				registrable_domain=CASE WHEN $22 AND domain_attribution_evidence.managed_psl_activation<=EXCLUDED.managed_psl_activation THEN EXCLUDED.registrable_domain ELSE domain_attribution_evidence.registrable_domain END,
+				subdomain=CASE WHEN $22 AND domain_attribution_evidence.managed_psl_activation<=EXCLUDED.managed_psl_activation THEN EXCLUDED.subdomain ELSE domain_attribution_evidence.subdomain END,
+				managed_psl_activation=CASE WHEN $22 AND domain_attribution_evidence.managed_psl_activation<=EXCLUDED.managed_psl_activation THEN EXCLUDED.managed_psl_activation ELSE domain_attribution_evidence.managed_psl_activation END`, ids.New(), event.EventID, nullString(flowID), nullString(assetID), event.SensorID, nullString(clientIP), domain, publicSuffix, registrable, subdomain, address, candidate.resolutionTime, candidate.ttl, candidate.expiresAt, event.ObservedAt, source, confidence, candidate.basis, candidate.selected, shared, managedPSLActivation, localEnrichment.activationCurrent)
 		if err != nil {
 			return fmt.Errorf("insert domain attribution evidence: %w", err)
 		}
@@ -137,10 +152,13 @@ func ingestDomainEvidence(ctx context.Context, tx pgx.Tx, event contracts.Event,
 	// evidence for the same client/asset. Evidence from another LAN client is
 	// never eligible even when both domains share a CDN address.
 	if rolesReliable && flowID != "" && serverAddress != "" && tlsName == "" && adapterName == "" && serverHostname == "" {
-		rows, err := tx.Query(ctx, `SELECT normalized_domain,resolution_time,ttl_seconds,expires_at,confidence FROM domain_attribution_evidence
+		rows, err := tx.Query(ctx, `SELECT normalized_domain,resolution_time,ttl_seconds,expires_at,confidence FROM (
+			SELECT DISTINCT ON (normalized_domain) normalized_domain,resolution_time,ttl_seconds,expires_at,confidence,flow_time,id
+			FROM domain_attribution_evidence
 			WHERE sensor_id=$1 AND client_ip=$2 AND resolved_ip=$3
 			AND ($4='' OR asset_id=$4) AND resolution_time IS NOT NULL AND expires_at >= $5 AND resolution_time <= $5
-			ORDER BY confidence DESC,resolution_time DESC LIMIT 8`, event.SensorID, nullString(clientIP), serverAddress, assetID, event.ObservedAt)
+			ORDER BY normalized_domain,confidence DESC,resolution_time DESC,flow_time DESC,id DESC
+		) distinct_domains ORDER BY confidence DESC,resolution_time DESC,flow_time DESC,id DESC LIMIT 8`, event.SensorID, nullString(clientIP), serverAddress, assetID, event.ObservedAt)
 		if err != nil {
 			return fmt.Errorf("select client-scoped DNS attribution: %w", err)
 		}
@@ -161,16 +179,28 @@ func ingestDomainEvidence(ctx context.Context, tx pgx.Tx, event contracts.Event,
 		}
 		rows.Close()
 		for index := range candidates {
-			candidates[index].selected = index == 0
+			candidates[index].selected = len(candidates) == 1 && index == 0
 			if err := record(candidates[index]); err != nil {
 				return err
 			}
 		}
 	}
 	if flowID != "" && serverAddress != "" {
-		if _, err := tx.Exec(ctx, `UPDATE domain_attribution_evidence candidate SET selected=(candidate.id=winner.id)
-			FROM (SELECT id FROM domain_attribution_evidence WHERE flow_id=$1 AND resolved_ip=$2
-				ORDER BY confidence DESC,resolution_time DESC NULLS LAST,id LIMIT 1) winner
+		if _, err := tx.Exec(ctx, `WITH decision AS (
+				SELECT bool_or(attribution_source<>'client-scoped-dns') AS direct,
+					count(DISTINCT normalized_domain) FILTER (WHERE attribution_source='client-scoped-dns') AS dns_domains
+				FROM domain_attribution_evidence WHERE flow_id=$1 AND resolved_ip=$2
+			), winner AS (
+				SELECT id FROM domain_attribution_evidence,decision WHERE flow_id=$1 AND resolved_ip=$2
+				AND (attribution_source<>'client-scoped-dns' OR (NOT direct AND dns_domains=1))
+				ORDER BY CASE attribution_source
+					WHEN 'tls-or-quic-server-name' THEN 4
+					WHEN 'adapter-server-name' THEN 3
+					WHEN 'client-scoped-dns' THEN 1
+					ELSE 2
+				END DESC,flow_time DESC,confidence DESC,resolution_time DESC NULLS LAST,id DESC LIMIT 1
+			)
+			UPDATE domain_attribution_evidence candidate SET selected=COALESCE(candidate.id=(SELECT id FROM winner),false)
 			WHERE candidate.flow_id=$1 AND candidate.resolved_ip=$2`, flowID, serverAddress); err != nil {
 			return fmt.Errorf("select strongest flow-domain attribution: %w", err)
 		}
@@ -199,20 +229,40 @@ func ingestDomainEvidence(ctx context.Context, tx pgx.Tx, event contracts.Event,
 	return nil
 }
 
+func (s *Store) domainParts(domain string) (suffix, registrable, subdomain string) {
+	domain = normalizeDomain(domain)
+	if domain == "" {
+		return "", "", ""
+	}
+	s.localEnrichmentMu.RLock()
+	database := s.publicSuffix
+	normalized, err := enrichment.NormalizeDomainWithSuffixes(domain, database)
+	s.localEnrichmentMu.RUnlock()
+	if err != nil {
+		if errors.Is(err, enrichment.ErrDomainIsPublicSuffix) {
+			return normalized.PublicSuffix, "", ""
+		}
+		return "", domain, ""
+	}
+	return normalized.PublicSuffix, normalized.RegistrableDomain, normalized.Subdomain
+}
+
+// domainParts retains the embedded PSL behavior only for compatibility with
+// historical baseline and detection keys created before managed PSL reloads.
+// Current runtime attribution uses the Store receiver above.
 func domainParts(domain string) (suffix, registrable, subdomain string) {
 	domain = normalizeDomain(domain)
 	if domain == "" {
 		return "", "", ""
 	}
-	suffix, _ = publicsuffix.PublicSuffix(domain)
-	registrable, err := publicsuffix.EffectiveTLDPlusOne(domain)
+	normalized, err := enrichment.NormalizeDomain(domain)
 	if err != nil {
-		registrable = domain
+		if errors.Is(err, enrichment.ErrDomainIsPublicSuffix) {
+			return normalized.PublicSuffix, "", ""
+		}
+		return "", domain, ""
 	}
-	if domain != registrable && strings.HasSuffix(domain, "."+registrable) {
-		subdomain = strings.TrimSuffix(domain, "."+registrable)
-	}
-	return suffix, registrable, subdomain
+	return normalized.PublicSuffix, normalized.RegistrableDomain, normalized.Subdomain
 }
 
 func mapInt(values map[string]any, key string) int {
@@ -363,7 +413,11 @@ func (s *Store) ingestNetworkIntelligence(ctx context.Context, tx pgx.Tx, event 
 	if query != "" && dnsTunnelLike(query) {
 		why := fmt.Sprintf("DNS query %s contains a long, high-entropy label that can resemble encoded data transfer. CDNs, security products, and tracking systems can create similar names.", query)
 		evidence := appendEvidence(event.Evidence, "dns-behavior", "Long high-entropy DNS label observed", 0.74)
-		if err := emit("network.dns_tunnel_pattern", "DNS name resembles encoded transport", "medium", 0.7, "covert command and control or exfiltration", why, "Inspect adjacent queries, query volume, record types, and the originating process before classifying the behavior.", query, "network.dns_tunnel_pattern:"+event.SensorID+":"+registeredDomainHint(query), evidence); err != nil {
+		dedupKey, keyErr := s.detectionDomainDedupKey(ctx, tx, "network.dns_tunnel_pattern:"+event.SensorID+":", query)
+		if keyErr != nil {
+			return "", keyErr
+		}
+		if err := emit("network.dns_tunnel_pattern", "DNS name resembles encoded transport", "medium", 0.7, "covert command and control or exfiltration", why, "Inspect adjacent queries, query volume, record types, and the originating process before classifying the behavior.", query, dedupKey, evidence); err != nil {
 			return "", err
 		}
 	}
@@ -533,7 +587,8 @@ func networkRolesReliable(event contracts.Event) bool {
 		return !metadataBool(event.Metadata, "flow_initiator_inferred")
 	}
 	sourceIP, destinationIP := net.ParseIP(event.Source.IP), net.ParseIP(event.Destination.IP)
-	return strings.EqualFold(event.Direction, "outbound") && sourceIP != nil && destinationIP != nil
+	direction := strings.ToLower(strings.TrimSpace(event.Direction))
+	return (direction == "outbound" || direction == "inbound") && sourceIP != nil && destinationIP != nil
 }
 
 func isHostLocal(ip net.IP) bool {
@@ -747,9 +802,43 @@ func stableKey(value string) string {
 	return hex.EncodeToString(digest[:12])
 }
 
-func registeredDomainHint(domain string) string {
-	_, registered, _ := domainParts(domain)
-	return registered
+func (s *Store) registrableDomainHints(domain string) (managed, legacy string) {
+	_, managed, _ = s.domainParts(domain)
+	_, legacy, _ = domainParts(domain)
+	return managed, legacy
+}
+
+func (s *Store) activeRegistrableDomainHints(ctx context.Context, domain string) (managed, legacy string) {
+	managed, legacy = s.registrableDomainHints(domain)
+	if !localEnrichmentCurrent(ctx) {
+		// A process whose database-visible activation is stale must not publish
+		// baseline or detection identities derived from its older managed PSL.
+		return legacy, legacy
+	}
+	return managed, legacy
+}
+
+func (s *Store) detectionDomainDedupKey(ctx context.Context, tx pgx.Tx, prefix, domain string) (string, error) {
+	managed, legacy := s.activeRegistrableDomainHints(ctx, domain)
+	fallback := normalizeDomain(domain)
+	managed, legacy = firstNonEmpty(managed, fallback), firstNonEmpty(legacy, fallback)
+	managedKey, legacyKey := prefix+managed, prefix+legacy
+	if managedKey == legacyKey {
+		return managedKey, nil
+	}
+	var managedExists, legacyExists bool
+	if err := tx.QueryRow(ctx, `SELECT
+		EXISTS(SELECT 1 FROM detections WHERE dedup_key=$1),
+		EXISTS(SELECT 1 FROM detections WHERE dedup_key=$2)`, managedKey, legacyKey).Scan(&managedExists, &legacyExists); err != nil {
+		return "", fmt.Errorf("preserve historical domain detection key: %w", err)
+	}
+	if managedExists {
+		return managedKey, nil
+	}
+	if legacyExists {
+		return legacyKey, nil
+	}
+	return managedKey, nil
 }
 
 func humanIndicator(indicator string) string { return strings.ReplaceAll(indicator, "-", " ") }

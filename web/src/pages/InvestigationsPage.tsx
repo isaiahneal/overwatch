@@ -285,9 +285,7 @@ function InvestigationDetail({
             <button
               type="button"
               onClick={() =>
-                onPivot(
-                  `#assets?inspect=${encodeURIComponent(investigation.primary_asset_id ?? '')}`,
-                )
+                onPivot(`#assets?id=${encodeURIComponent(investigation.primary_asset_id ?? '')}`)
               }
             >
               Open <ArrowUpRight aria-hidden="true" />

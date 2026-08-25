@@ -260,13 +260,16 @@ export const api = {
     request<Page<Asset>>(`/api/v1/assets?limit=100&q=${encodeURIComponent(query)}`),
   asset: (id: string) => request<Asset>(`/api/v1/assets/${encodeURIComponent(id)}`),
   flows: () => request<Page<Flow>>('/api/v1/flows?limit=100'),
+  flow: (id: string) => request<Flow>(`/api/v1/flows/${encodeURIComponent(id)}`),
   discoverySuggestions: () =>
     request<{ items: NetworkSuggestion[] }>('/api/v1/discovery/suggestions'),
   alerts: (status = '') =>
     request<Page<Alert>>(
       `/api/v1/alerts${queryString({ limit: 100, status: status || undefined })}`,
     ),
+  alert: (id: string) => request<Alert>(`/api/v1/alerts/${encodeURIComponent(id)}`),
   scans: () => request<Page<ScanRun>>('/api/v1/scans?limit=100'),
+  scan: (id: string) => request<ScanRun>(`/api/v1/scans/${encodeURIComponent(id)}`),
   sensors: () => request<{ items: Sensor[] }>('/api/v1/sensors'),
   config: () => request<PublicConfig>('/api/v1/config'),
   investigations: (status = 'open') =>

@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -100,6 +101,7 @@ func runSensor(parent context.Context, environment Environment, cfg config.Confi
 	pcapPath := flags.String("pcap", "", "replay a PCAP file instead of live capture")
 	zeekPath := flags.String("zeek", "", "ingest a Zeek JSON conn.log fixture or export")
 	suricataPath := flags.String("suricata", "", "ingest a Suricata EVE JSON flow fixture or export")
+	suricataFollowPath := flags.String("suricata-follow", "", "continuously follow a rotating Suricata EVE JSON file")
 	interfaceName := flags.String("interface", cfg.Capture.Interface, "capture interface")
 	hostOnly := flags.Bool("host-only", false, "run host intelligence without packet capture")
 	noHostMonitor := flags.Bool("no-host-monitor", false, "disable host intelligence for this sensor run")
@@ -111,7 +113,7 @@ func runSensor(parent context.Context, environment Environment, cfg config.Confi
 	for _, input := range []struct {
 		kind  string
 		value string
-	}{{"pcap", *pcapPath}, {"zeek", *zeekPath}, {"suricata", *suricataPath}, {"live", *interfaceName}} {
+	}{{"pcap", *pcapPath}, {"zeek", *zeekPath}, {"suricata", *suricataPath}, {"suricata-follow", *suricataFollowPath}, {"live", *interfaceName}} {
 		if input.value != "" {
 			inputKind = input.kind
 			selectedInputs++
@@ -126,12 +128,12 @@ func runSensor(parent context.Context, environment Environment, cfg config.Confi
 		}
 		inputKind = "host-only"
 	} else if selectedInputs != 1 {
-		return usageError(environment, "sensor run requires exactly one of --pcap, --zeek, --suricata, or --interface")
+		return usageError(environment, "sensor run requires exactly one of --pcap, --zeek, --suricata, --suricata-follow, or --interface")
 	}
 	if inputKind == "zeek" && !cfg.Adapters.Zeek.Enabled {
 		return usageError(environment, "Zeek adapter is disabled by configuration")
 	}
-	if inputKind == "suricata" && !cfg.Adapters.Suricata.Enabled {
+	if (inputKind == "suricata" || inputKind == "suricata-follow") && !cfg.Adapters.Suricata.Enabled {
 		return usageError(environment, "Suricata adapter is disabled by configuration")
 	}
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
@@ -326,6 +328,34 @@ func runSensor(parent context.Context, environment Environment, cfg config.Confi
 		finalState = "stopped"
 		return ExitOK
 	}
+	if *suricataFollowPath != "" {
+		stats, followErr := followAdapter(ctx, adapterFollowOptions{
+			Path:           *suricataFollowPath,
+			Adapter:        "suricata",
+			StateDirectory: filepath.Join(cfg.Sensor.SpoolDirectory, "adapter-state"),
+			CheckpointKey:  cfg.Sensor.ID,
+			Parse: func(raw []byte) (contracts.Event, error) {
+				return adapters.ParseSuricataEVE(raw, adapters.Options{SensorID: cfg.Sensor.ID})
+			},
+			Emit:       emit,
+			Quarantine: sensorSpool.QuarantineAdapter,
+		})
+		if stats.Malformed > 0 {
+			runtimeMetrics.AddDecodeFailures(uint64(stats.Malformed))
+		}
+		writeAdapterDiagnostics(environment, stats)
+		if followErr != nil && !errors.Is(followErr, context.Canceled) {
+			fmt.Fprintln(environment.Stderr, followErr)
+			return ExitUnavailable
+		}
+		if jsonOutput {
+			writePrettyJSON(environment.Stdout, stats)
+		} else {
+			fmt.Fprintf(environment.Stdout, "Suricata follower stopped cleanly: %d normalized EVE events; %d malformed, %d quarantined.\n", stats.Normalized, stats.Malformed, stats.Quarantined)
+		}
+		finalState = "stopped"
+		return ExitOK
+	}
 	backend := capture.NewLiveBackend()
 	hostContext, stopHost := context.WithCancel(ctx)
 	hostDone := make(chan struct{})
@@ -427,40 +457,53 @@ func replayAdapter(path, adapter string, parse func([]byte) (contracts.Event, er
 			return stats, fmt.Errorf("read adapter input: %w", err)
 		}
 		lineNumber++
-		if record.Bytes == 0 {
-			continue
-		}
-		var parseErr error
-		var event contracts.Event
-		if record.Oversized {
-			stats.Oversized++
-			parseErr = fmt.Errorf("record exceeds %d-byte limit", maxAdapterReplayRecordBytes)
-		} else {
-			event, parseErr = parse(record.Data)
-		}
-		if parseErr != nil {
-			stats.Malformed++
-			diagnostic := boundedAdapterDiagnostic(fmt.Sprintf("%s adapter line %d: %v", adapter, lineNumber, parseErr))
-			stats.addDiagnostic(diagnostic)
-			if quarantine == nil {
-				stats.QuarantineFailures++
-				continue
-			}
-			failure := spool.AdapterFailure{Adapter: adapter, Input: path, Line: lineNumber, RecordBytes: record.Bytes, Digest: record.Digest, Raw: record.Data, Reason: diagnostic, OccurredAt: time.Now().UTC()}
-			if quarantineErr := quarantine(failure); quarantineErr != nil {
-				stats.QuarantineFailures++
-				stats.addDiagnostic(boundedAdapterDiagnostic(fmt.Sprintf("quarantine %s adapter line %d: %v", adapter, lineNumber, quarantineErr)))
-			} else {
-				stats.Quarantined++
-			}
-			continue
-		}
-		if err := emit(event); err != nil {
+		if err := processAdapterRecord(path, adapter, lineNumber, record, parse, emit, quarantine, &stats); err != nil {
 			return stats, err
 		}
-		stats.Normalized++
 	}
 	return stats, nil
+}
+
+func processAdapterRecord(path, adapter string, lineNumber int, record adapterRecord, parse func([]byte) (contracts.Event, error), emit func(contracts.Event) error, quarantine func(spool.AdapterFailure) error, stats *adapterReplayStats) error {
+	if record.Bytes == 0 {
+		return nil
+	}
+	var (
+		event    contracts.Event
+		parseErr error
+	)
+	if record.Oversized {
+		stats.Oversized++
+		parseErr = fmt.Errorf("record exceeds %d-byte limit", maxAdapterReplayRecordBytes)
+	} else {
+		event, parseErr = parse(record.Data)
+	}
+	if parseErr != nil {
+		diagnostic := boundedAdapterDiagnostic(fmt.Sprintf("%s adapter line %d: %v", adapter, lineNumber, parseErr))
+		quarantineAdapterRecordFailure(path, adapter, lineNumber, record, diagnostic, quarantine, stats)
+		return nil
+	}
+	if err := emit(event); err != nil {
+		return err
+	}
+	stats.Normalized++
+	return nil
+}
+
+func quarantineAdapterRecordFailure(path, adapter string, lineNumber int, record adapterRecord, diagnostic string, quarantine func(spool.AdapterFailure) error, stats *adapterReplayStats) {
+	stats.Malformed++
+	stats.addDiagnostic(diagnostic)
+	if quarantine == nil {
+		stats.QuarantineFailures++
+		return
+	}
+	failure := spool.AdapterFailure{Adapter: adapter, Input: path, Line: lineNumber, RecordBytes: record.Bytes, Digest: record.Digest, Raw: record.Data, Reason: diagnostic, OccurredAt: time.Now().UTC()}
+	if quarantineErr := quarantine(failure); quarantineErr != nil {
+		stats.QuarantineFailures++
+		stats.addDiagnostic(boundedAdapterDiagnostic(fmt.Sprintf("quarantine %s adapter line %d: %v", adapter, lineNumber, quarantineErr)))
+	} else {
+		stats.Quarantined++
+	}
 }
 
 func readAdapterRecord(reader *bufio.Reader, maximum int) (adapterRecord, error) {

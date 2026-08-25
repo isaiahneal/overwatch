@@ -139,7 +139,7 @@ func doctorSensorTransport(ctx context.Context, cfg config.Config) doctorCheck {
 	if err != nil {
 		return doctorCheck{Name: "sensor_transport", Status: "warn", Detail: "configured TLS trust unavailable: " + err.Error()}
 	}
-	healthRequest, err := http.NewRequestWithContext(healthContext, http.MethodGet, cfg.Sensor.ControlPlaneURL+"/healthz", nil)
+	healthRequest, err := http.NewRequestWithContext(healthContext, http.MethodGet, strings.TrimRight(cfg.Sensor.ControlPlaneURL, "/")+"/healthz", nil)
 	if err != nil {
 		return doctorCheck{Name: "sensor_transport", Status: "warn", Detail: "invalid control-plane health URL: " + err.Error()}
 	}

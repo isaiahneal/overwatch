@@ -4,7 +4,7 @@ import "runtime"
 
 const Product = "Overwatch"
 
-var Version = "1.2.0"
+var Version = "1.3.0"
 
 type Info struct {
 	Product   string `json:"product"`

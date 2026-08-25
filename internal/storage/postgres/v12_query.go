@@ -29,18 +29,36 @@ const maximumSuppressionMatchValueBytes = 1024
 
 const suppressionScoreBatchSize = 16
 
-const maximumTargetedSuppressionChanges = 200
+const suppressionChangeBatchSize = 200
+
+const suppressionCandidateBatchSize = 200
+
+const suppressionRecomputeAdvisoryLockSQL = "hashtextextended('overwatch.suppression.recompute',0)"
+
+func lockSuppressionRecompute(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(`+suppressionRecomputeAdvisoryLockSQL+`)`); err != nil {
+		return fmt.Errorf("serialize suppression recomputation: %w", err)
+	}
+	return nil
+}
+
+func lockSuppressionCorrelation(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(`+suppressionRecomputeAdvisoryLockSQL+`)`); err != nil {
+		return fmt.Errorf("serialize suppression correlation: %w", err)
+	}
+	return nil
+}
 
 func (s *Store) UpdateAssetRole(ctx context.Context, assetID, role, actor, reason string) (contracts.Asset, error) {
 	role = strings.ToLower(strings.TrimSpace(role))
 	if !assetRoles[role] {
-		return contracts.Asset{}, fmt.Errorf("unsupported asset role %q", role)
+		return contracts.Asset{}, fmt.Errorf("%w: unsupported asset role %q", storage.ErrInvalidInput, role)
 	}
 	if strings.TrimSpace(actor) == "" {
 		actor = "operator"
 	}
 	if len(reason) > 1024 {
-		return contracts.Asset{}, errors.New("role-change reason exceeds 1024 characters")
+		return contracts.Asset{}, fmt.Errorf("%w: role-change reason exceeds 1024 characters", storage.ErrInvalidInput)
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -358,10 +376,13 @@ func (s *Store) CreateSuppression(ctx context.Context, item contracts.Suppressio
 	ctx = withPolicyTime(ctx, policyTime)
 	allowed := map[string]bool{"investigation": true, "rule": true, "asset": true, "destination-ip": true, "registrable-domain": true, "asn": true, "ja4": true, "asset-rule": true, "asset-destination": true}
 	if !allowed[item.Scope] || strings.TrimSpace(item.MatchValue) == "" || strings.TrimSpace(item.Reason) == "" {
-		return item, errors.New("suppression scope, match_value, and reason are required")
+		return item, fmt.Errorf("%w: suppression scope, match_value, and reason are required", storage.ErrInvalidInput)
 	}
 	if len(item.MatchValue) > maximumSuppressionMatchValueBytes || len(item.Reason) > 2048 {
-		return item, errors.New("suppression value or reason exceeds bounds")
+		return item, fmt.Errorf("%w: suppression value or reason exceeds bounds", storage.ErrInvalidInput)
+	}
+	if (item.Scope == "asset-rule" || item.Scope == "asset-destination") && !validCompoundSuppressionMatch(item.MatchValue) {
+		return item, fmt.Errorf("%w: %s suppression requires exactly one nonblank asset|value pair", storage.ErrInvalidInput, item.Scope)
 	}
 	if item.ID == "" {
 		item.ID = ids.New()
@@ -372,10 +393,10 @@ func (s *Store) CreateSuppression(ctx context.Context, item contracts.Suppressio
 	item.CreatedAt = policyTime
 	item.Enabled = true
 	if item.ExpiresAt != nil && !item.ExpiresAt.After(item.CreatedAt) {
-		return item, errors.New("suppression expiration must be in the future")
+		return item, fmt.Errorf("%w: suppression expiration must be in the future", storage.ErrInvalidInput)
 	}
 	if item.ExpiresAt == nil && !map[string]bool{"investigation": true, "asset-rule": true, "asset-destination": true}[item.Scope] && !item.ConfirmedPermanent {
-		return item, errors.New("broad permanent suppression requires explicit confirmation")
+		return item, fmt.Errorf("%w: broad permanent suppression requires explicit confirmation", storage.ErrInvalidInput)
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -390,6 +411,9 @@ func (s *Store) CreateSuppression(ctx context.Context, item contracts.Suppressio
 		if !exists {
 			return item, storage.ErrNotFound
 		}
+	}
+	if err := lockSuppressionRecompute(ctx, tx); err != nil {
+		return item, err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO suppressions(id,scope,match_value,reason,actor,created_at,expires_at,enabled) VALUES($1,$2,$3,$4,$5,$6,$7,true)`, item.ID, item.Scope, item.MatchValue, item.Reason, item.Actor, item.CreatedAt, item.ExpiresAt)
 	if err != nil {
@@ -408,6 +432,15 @@ func (s *Store) CreateSuppression(ctx context.Context, item contracts.Suppressio
 	return item, nil
 }
 
+func validCompoundSuppressionMatch(value string) bool {
+	if strings.Count(value, "|") != 1 {
+		return false
+	}
+	assetID, scopedValue, _ := strings.Cut(value, "|")
+	return assetID != "" && scopedValue != "" &&
+		assetID == strings.TrimSpace(assetID) && scopedValue == strings.TrimSpace(scopedValue)
+}
+
 func (s *Store) DeleteSuppression(ctx context.Context, suppressionID, actor string) error {
 	ctx = withPolicyTime(ctx, s.currentTime())
 	tx, err := s.pool.Begin(ctx)
@@ -415,6 +448,9 @@ func (s *Store) DeleteSuppression(ctx context.Context, suppressionID, actor stri
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockSuppressionRecompute(ctx, tx); err != nil {
+		return err
+	}
 	var change suppressionChange
 	err = tx.QueryRow(ctx, `UPDATE suppressions SET enabled=false WHERE id=$1 AND enabled RETURNING scope,match_value`, suppressionID).Scan(&change.scope, &change.matchValue)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -450,49 +486,60 @@ func (s *Store) refreshInvestigationSuppressions(ctx context.Context) error {
 }
 
 func refreshInvestigationSuppressionsTx(ctx context.Context, tx pgx.Tx, policyTime time.Time) error {
-	rows, err := tx.Query(ctx, `UPDATE suppressions SET enabled=false WHERE enabled AND expires_at IS NOT NULL AND expires_at<=$1 RETURNING scope,match_value`, policyTime)
-	if err != nil {
-		return fmt.Errorf("expire suppressions: %w", err)
+	var expired bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(
+		SELECT 1 FROM suppressions WHERE enabled AND expires_at IS NOT NULL AND expires_at<=$1
+	)`, policyTime).Scan(&expired); err != nil {
+		return fmt.Errorf("inspect expired suppressions: %w", err)
 	}
-	directChanges := map[string]struct{}{}
-	recomputeAll := false
-	for rows.Next() {
-		var change suppressionChange
-		if err := rows.Scan(&change.scope, &change.matchValue); err != nil {
-			rows.Close()
-			return fmt.Errorf("scan expired suppression: %w", err)
-		}
-		if recomputeAll {
-			continue
-		}
-		if change.scope != "investigation" {
-			recomputeAll = true
-			directChanges = nil
-			continue
-		}
-		directChanges[change.matchValue] = struct{}{}
-		if len(directChanges) > maximumTargetedSuppressionChanges {
-			recomputeAll = true
-			directChanges = nil
-		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return fmt.Errorf("expire suppressions: %w", err)
-	}
-	rows.Close()
-	if !recomputeAll && len(directChanges) == 0 {
+	if !expired {
 		return nil
 	}
-	changes := make([]suppressionChange, 0, len(directChanges))
-	if recomputeAll {
-		changes = append(changes, suppressionChange{scope: "all"})
-	} else {
-		for matchValue := range directChanges {
-			changes = append(changes, suppressionChange{scope: "investigation", matchValue: matchValue})
+	if err := lockSuppressionRecompute(ctx, tx); err != nil {
+		return err
+	}
+	for {
+		rows, err := tx.Query(ctx, `WITH expired AS (
+				SELECT id FROM suppressions
+				WHERE enabled AND expires_at IS NOT NULL AND expires_at<=$1
+				ORDER BY expires_at,id LIMIT $2 FOR UPDATE
+			)
+			UPDATE suppressions AS suppression SET enabled=false
+			FROM expired WHERE suppression.id=expired.id
+			RETURNING suppression.scope,suppression.match_value`, policyTime, suppressionChangeBatchSize)
+		if err != nil {
+			return fmt.Errorf("expire suppressions: %w", err)
+		}
+		changesByIdentity := map[suppressionChange]struct{}{}
+		expiredCount := 0
+		for rows.Next() {
+			var change suppressionChange
+			if err := rows.Scan(&change.scope, &change.matchValue); err != nil {
+				rows.Close()
+				return fmt.Errorf("scan expired suppression: %w", err)
+			}
+			expiredCount++
+			changesByIdentity[change] = struct{}{}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return fmt.Errorf("expire suppressions: %w", err)
+		}
+		rows.Close()
+		if expiredCount == 0 {
+			return nil
+		}
+		changes := make([]suppressionChange, 0, len(changesByIdentity))
+		for change := range changesByIdentity {
+			changes = append(changes, change)
+		}
+		if err := recomputeInvestigationsForSuppressionChangesTx(ctx, tx, changes); err != nil {
+			return err
+		}
+		if expiredCount < suppressionChangeBatchSize {
+			return nil
 		}
 	}
-	return recomputeInvestigationsForSuppressionChangesTx(ctx, tx, changes)
 }
 
 type suppressionChange struct {
@@ -501,31 +548,183 @@ type suppressionChange struct {
 }
 
 func recomputeInvestigationsForSuppressionChangesTx(ctx context.Context, tx pgx.Tx, changes []suppressionChange) error {
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('overwatch.suppression.recompute',0))`); err != nil {
-		return fmt.Errorf("serialize suppression recomputation: %w", err)
+	if len(changes) == 0 {
+		return nil
 	}
-	allDirect := true
+	if len(changes) > suppressionChangeBatchSize {
+		return fmt.Errorf("suppression change batch exceeds %d identities", suppressionChangeBatchSize)
+	}
+	if err := lockSuppressionRecompute(ctx, tx); err != nil {
+		return err
+	}
+	unique := map[suppressionChange]struct{}{}
 	for _, change := range changes {
-		allDirect = allDirect && change.scope == "investigation"
+		if !isSuppressionScope(change.scope) || change.matchValue == "" {
+			return fmt.Errorf("unsupported suppression change %q=%q", change.scope, change.matchValue)
+		}
+		unique[change] = struct{}{}
 	}
-	if !allDirect {
-		return recomputeAllInvestigationScoresBatched(ctx, tx)
+	ordered := make([]suppressionChange, 0, len(unique))
+	for change := range unique {
+		ordered = append(ordered, change)
 	}
-	affected := map[string]struct{}{}
-	for _, change := range changes {
-		if err := collectSuppressionAffectedInvestigations(ctx, tx, change, affected); err != nil {
+	sort.Slice(ordered, func(left, right int) bool {
+		if ordered[left].scope == ordered[right].scope {
+			return ordered[left].matchValue < ordered[right].matchValue
+		}
+		return ordered[left].scope < ordered[right].scope
+	})
+	directValues := make([]string, 0, len(ordered))
+	for _, change := range ordered {
+		if change.scope == "investigation" {
+			directValues = append(directValues, change.matchValue)
+		}
+	}
+	if err := recomputeDirectInvestigationSuppressionChanges(ctx, tx, directValues); err != nil {
+		return err
+	}
+	for _, change := range ordered {
+		if change.scope == "investigation" {
+			continue
+		}
+		if err := recomputeEvidenceSuppressionChange(ctx, tx, change); err != nil {
 			return err
 		}
 	}
-	ids := make([]string, 0, len(affected))
-	for investigationID := range affected {
-		ids = append(ids, investigationID)
+	return nil
+}
+
+func isSuppressionScope(scope string) bool {
+	switch scope {
+	case "investigation", "rule", "asset", "destination-ip", "registrable-domain", "asn", "ja4", "asset-rule", "asset-destination":
+		return true
+	default:
+		return false
 	}
-	sort.Strings(ids)
-	if len(ids) == 0 {
+}
+
+func recomputeDirectInvestigationSuppressionChanges(ctx context.Context, tx pgx.Tx, values []string) error {
+	if len(values) == 0 {
 		return nil
 	}
-	return recomputeInvestigationScoresBatched(ctx, tx, ids)
+	lastID := ""
+	for {
+		rows, err := tx.Query(ctx, `SELECT id FROM investigations
+			WHERE id>$1 AND (id=ANY($2::text[]) OR correlation_key=ANY($2::text[]))
+			ORDER BY id LIMIT $3`, lastID, values, suppressionCandidateBatchSize)
+		if err != nil {
+			return fmt.Errorf("load investigations affected by direct suppression: %w", err)
+		}
+		ids, err := scanSuppressionAffectedInvestigationIDs(rows, "investigation")
+		if err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		if err := recomputeInvestigationScoresBatched(ctx, tx, ids, nil); err != nil {
+			return err
+		}
+		if len(ids) < suppressionCandidateBatchSize {
+			return nil
+		}
+		lastID = ids[len(ids)-1]
+	}
+}
+
+func recomputeEvidenceSuppressionChange(ctx context.Context, tx pgx.Tx, change suppressionChange) error {
+	lastID := ""
+	for {
+		ids, err := loadSuppressionAffectedInvestigationBatch(ctx, tx, change, lastID, suppressionCandidateBatchSize)
+		if err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		if err := recomputeInvestigationScoresBatched(ctx, tx, ids, &change); err != nil {
+			return err
+		}
+		if len(ids) < suppressionCandidateBatchSize {
+			return nil
+		}
+		lastID = ids[len(ids)-1]
+	}
+}
+
+func loadSuppressionAffectedInvestigationBatch(ctx context.Context, tx pgx.Tx, change suppressionChange, lastID string, limit int) ([]string, error) {
+	query, arguments, ok := suppressionAffectedInvestigationQuery(change, lastID, limit)
+	if !ok {
+		return nil, nil
+	}
+	rows, err := tx.Query(ctx, query, arguments...)
+	if err != nil {
+		return nil, fmt.Errorf("load investigations affected by %s suppression: %w", change.scope, err)
+	}
+	return scanSuppressionAffectedInvestigationIDs(rows, change.scope)
+}
+
+func suppressionAffectedInvestigationQuery(change suppressionChange, lastID string, limit int) (string, []any, bool) {
+	const prefix = `SELECT DISTINCT e.investigation_id
+		FROM detections d JOIN investigation_evidence e ON e.detection_id=d.id
+		WHERE e.investigation_id>$2 AND `
+	const suffix = ` ORDER BY e.investigation_id LIMIT $3`
+	arguments := []any{change.matchValue, lastID, limit}
+	var predicate string
+	switch change.scope {
+	case "rule":
+		predicate = `left(d.rule_id,1024)=$1 AND d.rule_id=$1`
+	case "asset":
+		predicate = `COALESCE(d.asset_id,'')=$1`
+	case "destination-ip":
+		predicate = `(CASE
+			WHEN jsonb_typeof(d.metadata->'destination_ip')='string' AND overwatch_trim_space(d.metadata->>'destination_ip')<>'' THEN CASE WHEN octet_length(d.metadata->>'destination_ip')<=1024 THEN d.metadata->>'destination_ip' ELSE '' END
+			WHEN jsonb_typeof(d.metadata->'destination_domain')='string' AND overwatch_trim_space(d.metadata->>'destination_domain')<>'' THEN CASE WHEN octet_length(left(d.metadata->>'destination_domain',512))<=1024 THEN left(d.metadata->>'destination_domain',512) ELSE '' END
+			WHEN jsonb_typeof(d.metadata->'registrable_domain')='string' AND overwatch_trim_space(d.metadata->>'registrable_domain')<>'' THEN CASE WHEN octet_length(left(d.metadata->>'registrable_domain',512))<=1024 THEN left(d.metadata->>'registrable_domain',512) ELSE '' END
+			WHEN jsonb_typeof(d.metadata->'subject')='string' AND overwatch_trim_space(d.metadata->>'subject')<>'' THEN CASE WHEN octet_length(left(d.metadata->>'subject',512))<=1024 THEN left(d.metadata->>'subject',512) ELSE '' END
+			ELSE '' END)=$1`
+	case "registrable-domain":
+		predicate = `(CASE
+			WHEN jsonb_typeof(d.metadata->'registrable_domain')='string' AND overwatch_trim_space(d.metadata->>'registrable_domain')<>'' THEN CASE WHEN octet_length(d.metadata->>'registrable_domain')<=1024 THEN d.metadata->>'registrable_domain' ELSE '' END
+			WHEN jsonb_typeof(d.metadata->'destination_domain')='string' AND overwatch_trim_space(d.metadata->>'destination_domain')<>'' THEN CASE WHEN octet_length(d.metadata->>'destination_domain')<=1024 THEN d.metadata->>'destination_domain' ELSE '' END
+			ELSE '' END)=$1`
+	case "asn":
+		predicate = `left(COALESCE(d.metadata->>'destination_asn',''),1024)=$1 AND d.metadata->>'destination_asn'=$1`
+	case "ja4":
+		predicate = `(CASE WHEN jsonb_typeof(d.metadata->'ja4')='string' AND octet_length(d.metadata->>'ja4')<=1024 THEN d.metadata->>'ja4' ELSE '' END)=$1`
+	case "asset-rule":
+		assetID, ruleID, found := strings.Cut(change.matchValue, "|")
+		if !found || ruleID == "" {
+			return "", nil, false
+		}
+		predicate = `$1::text<>'' AND COALESCE(d.asset_id,'')=$4 AND left(d.rule_id,1024)=$5 AND d.rule_id=$5`
+		arguments = append(arguments, assetID, ruleID)
+	case "asset-destination":
+		assetID, destination, found := strings.Cut(change.matchValue, "|")
+		if !found || assetID == "" || destination == "" {
+			return "", nil, false
+		}
+		predicate = `overwatch_suppression_asset_destination_candidates(d.asset_id,d.metadata) @> ARRAY[$1::text]`
+	default:
+		return "", nil, false
+	}
+	return prefix + predicate + suffix, arguments, true
+}
+
+func scanSuppressionAffectedInvestigationIDs(rows pgx.Rows, scope string) ([]string, error) {
+	defer rows.Close()
+	ids := make([]string, 0, suppressionCandidateBatchSize)
+	for rows.Next() {
+		var investigationID string
+		if err := rows.Scan(&investigationID); err != nil {
+			return nil, fmt.Errorf("scan %s suppression-affected investigation: %w", scope, err)
+		}
+		ids = append(ids, investigationID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("load investigations affected by %s suppression: %w", scope, err)
+	}
+	return ids, nil
 }
 
 type suppressionIndex map[suppressionChange]struct{}
@@ -618,39 +817,7 @@ type investigationScoreResult struct {
 	suppressed bool
 }
 
-func recomputeAllInvestigationScoresBatched(ctx context.Context, tx pgx.Tx) error {
-	const batchSize = 200
-	lastID := ""
-	for {
-		rows, err := tx.Query(ctx, `SELECT id FROM investigations WHERE id>$1 ORDER BY id LIMIT $2 FOR UPDATE`, lastID, batchSize)
-		if err != nil {
-			return fmt.Errorf("load investigations for suppression recomputation: %w", err)
-		}
-		ids := make([]string, 0, batchSize)
-		for rows.Next() {
-			var investigationID string
-			if err := rows.Scan(&investigationID); err != nil {
-				rows.Close()
-				return fmt.Errorf("scan investigation for suppression recomputation: %w", err)
-			}
-			ids = append(ids, investigationID)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return fmt.Errorf("load investigations for suppression recomputation: %w", err)
-		}
-		rows.Close()
-		if err := recomputeInvestigationScoresBatched(ctx, tx, ids); err != nil {
-			return err
-		}
-		if len(ids) < batchSize {
-			return nil
-		}
-		lastID = ids[len(ids)-1]
-	}
-}
-
-func recomputeInvestigationScoresBatched(ctx context.Context, tx pgx.Tx, ids []string) error {
+func recomputeInvestigationScoresBatched(ctx context.Context, tx pgx.Tx, ids []string, change *suppressionChange) error {
 	for start := 0; start < len(ids); start += suppressionScoreBatchSize {
 		end := min(start+suppressionScoreBatchSize, len(ids))
 		batchIDs := ids[start:end]
@@ -668,6 +835,9 @@ func recomputeInvestigationScoresBatched(ctx context.Context, tx pgx.Tx, ids []s
 			if !ok {
 				continue
 			}
+			if change != nil && !investigationScoreInputMatchesSuppressionChange(investigationID, input, *change) {
+				continue
+			}
 			score, breakdown, suppressed, err := calculateInvestigationScore(investigationID, input.correlationKey, input.evidenceRules, input.overflow, active.matches)
 			if err != nil {
 				return fmt.Errorf("calculate investigation %s suppression score: %w", investigationID, err)
@@ -679,6 +849,26 @@ func recomputeInvestigationScoresBatched(ctx context.Context, tx pgx.Tx, ids []s
 		}
 	}
 	return nil
+}
+
+func investigationScoreInputMatchesSuppressionChange(investigationID string, input *investigationScoreInput, change suppressionChange) bool {
+	if change.scope == "investigation" {
+		return change.matchValue == investigationID || change.matchValue == input.correlationKey
+	}
+	for _, rule := range input.evidenceRules {
+		destination := boundedString(firstNonEmpty(mapString(rule.metadata, "destination_domain"), mapString(rule.metadata, "registrable_domain"), mapString(rule.metadata, "destination_ip"), mapString(rule.metadata, "subject")), 512)
+		for _, scoped := range evidenceSuppressionCandidates(rule.ruleID, rule.assetID, destination, rule.metadata) {
+			if scoped.scope != change.scope {
+				continue
+			}
+			for _, value := range scoped.candidates {
+				if value == change.matchValue {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func loadInvestigationScoreInputs(ctx context.Context, tx pgx.Tx, ids []string) (map[string]*investigationScoreInput, error) {
@@ -708,12 +898,12 @@ func loadInvestigationScoreInputs(ctx context.Context, tx pgx.Tx, ids []string) 
 				COALESCE(d.metadata->>'destination_asn',''),COALESCE(d.metadata->>'ja4',''),COALESCE(d.metadata->>'subject',''))
 				e.investigation_id,d.rule_id,COALESCE(d.asset_id,'') AS asset_id,
 				jsonb_strip_nulls(jsonb_build_object(
-					'destination_ip',CASE WHEN jsonb_typeof(d.metadata->'destination_ip')='string' AND octet_length(d.metadata->>'destination_ip')<=$2 THEN d.metadata->>'destination_ip' ELSE '' END,
-					'registrable_domain',CASE WHEN jsonb_typeof(d.metadata->'registrable_domain')='string' AND octet_length(d.metadata->>'registrable_domain')<=$2 THEN d.metadata->>'registrable_domain' ELSE '' END,
-					'destination_domain',CASE WHEN jsonb_typeof(d.metadata->'destination_domain')='string' AND octet_length(d.metadata->>'destination_domain')<=$2 THEN d.metadata->>'destination_domain' ELSE '' END,
+					'destination_ip',CASE WHEN jsonb_typeof(d.metadata->'destination_ip')='string' THEN left(d.metadata->>'destination_ip',$2+1) ELSE '' END,
+					'registrable_domain',CASE WHEN jsonb_typeof(d.metadata->'registrable_domain')='string' THEN left(d.metadata->>'registrable_domain',$2+1) ELSE '' END,
+					'destination_domain',CASE WHEN jsonb_typeof(d.metadata->'destination_domain')='string' THEN left(d.metadata->>'destination_domain',$2+1) ELSE '' END,
 					'destination_asn',CASE WHEN octet_length(COALESCE(d.metadata->>'destination_asn',''))<=$2 THEN d.metadata->'destination_asn' ELSE NULL END,
 					'ja4',CASE WHEN jsonb_typeof(d.metadata->'ja4')='string' AND octet_length(d.metadata->>'ja4')<=$2 THEN d.metadata->>'ja4' ELSE '' END,
-					'subject',CASE WHEN jsonb_typeof(d.metadata->'subject')='string' AND octet_length(d.metadata->>'subject')<=$2 THEN d.metadata->>'subject' ELSE '' END,
+					'subject',CASE WHEN jsonb_typeof(d.metadata->'subject')='string' THEN left(d.metadata->>'subject',$2+1) ELSE '' END,
 					'destination_novel',d.metadata->'destination_novel',
 					'suricata_evidence',d.metadata->'suricata_evidence',
 					'process_path',CASE WHEN jsonb_typeof(d.metadata->'process_path')='string' THEN left(d.metadata->>'process_path',256) ELSE '' END,
@@ -783,28 +973,6 @@ func persistInvestigationScores(ctx context.Context, tx pgx.Tx, scores []investi
 	}
 	if err := results.Close(); err != nil {
 		return fmt.Errorf("persist batched investigation scores: %w", err)
-	}
-	return nil
-}
-
-func collectSuppressionAffectedInvestigations(ctx context.Context, tx pgx.Tx, change suppressionChange, affected map[string]struct{}) error {
-	if change.scope != "investigation" {
-		return fmt.Errorf("unsupported suppression scope %q", change.scope)
-	}
-	rows, err := tx.Query(ctx, `SELECT id FROM investigations WHERE id=$1 OR correlation_key=$1 FOR UPDATE`, change.matchValue)
-	if err != nil {
-		return fmt.Errorf("load investigations affected by %s suppression: %w", change.scope, err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var investigationID string
-		if err := rows.Scan(&investigationID); err != nil {
-			return fmt.Errorf("scan suppression-affected investigation: %w", err)
-		}
-		affected[investigationID] = struct{}{}
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("load investigations affected by %s suppression: %w", change.scope, err)
 	}
 	return nil
 }

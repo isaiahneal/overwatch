@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -77,6 +78,13 @@ func TestControlPlaneHTTPClientTrustsGeneratedCertificate(t *testing.T) {
 	transport, ok := client.Transport.(*http.Transport)
 	if !ok || transport.TLSClientConfig == nil || transport.TLSClientConfig.RootCAs == nil {
 		t.Fatal("control-plane client did not configure TLS roots")
+	}
+	redirectRequest, err := http.NewRequest(http.MethodGet, "https://other.invalid/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client.CheckRedirect == nil || !errors.Is(client.CheckRedirect(redirectRequest, nil), http.ErrUseLastResponse) {
+		t.Fatal("control-plane client did not fail closed on redirects")
 	}
 	certificatePEM, err := os.ReadFile(cfg.Server.TLSCertificateFile)
 	if err != nil {

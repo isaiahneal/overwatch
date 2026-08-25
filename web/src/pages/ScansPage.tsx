@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRight,
@@ -26,6 +26,16 @@ export function ScansPage({
 }) {
   const queryClient = useQueryClient();
   const scans = useQuery({ queryKey: queryKeys.scans, queryFn: api.scans });
+  const selectedScan = useQuery({
+    queryKey: queryKeys.scan(selectedID ?? ''),
+    queryFn: () => api.scan(selectedID ?? ''),
+    enabled: Boolean(selectedID),
+  });
+  const items = useMemo(() => {
+    const listed = scans.data?.items ?? [];
+    if (!selectedScan.data) return listed;
+    return [selectedScan.data, ...listed.filter((scan) => scan.id !== selectedScan.data?.id)];
+  }, [scans.data?.items, selectedScan.data]);
   const config = useQuery({ queryKey: queryKeys.config, queryFn: api.config });
   const suggestions = useQuery({
     queryKey: queryKeys.discoverySuggestions,
@@ -34,7 +44,9 @@ export function ScansPage({
   const diff = useQuery({
     queryKey: queryKeys.scanDiff(selectedID ?? ''),
     queryFn: () => api.scanDiff(selectedID ?? ''),
-    enabled: Boolean(selectedID),
+    enabled:
+      Boolean(selectedID) &&
+      (selectedScan.data?.status === 'completed' || selectedScan.data?.status === 'partial'),
   });
   const [cidr, setCIDR] = useState('');
   const [profile, setProfile] = useState('fast');
@@ -160,11 +172,16 @@ export function ScansPage({
             <span className="eyebrow">Audit history</span>
             <h2>Scan runs</h2>
           </div>
-          <span>{scans.data?.items.length ?? 0} runs</span>
+          <span>{items.length} runs</span>
         </header>
         {scans.isError && <InlineError message={scans.error.message} />}
-        {(scans.data?.items ?? []).map((scan) => (
-          <div className={`scan-history-item ${scan.status}`} key={scan.id}>
+        {selectedScan.isError && <InlineError message={selectedScan.error.message} />}
+        {items.map((scan) => (
+          <div
+            className={`scan-history-item ${scan.status}${selectedID === scan.id ? ' selected' : ''}`}
+            aria-current={selectedID === scan.id}
+            key={scan.id}
+          >
             <article>
               <span className={`scan-status-icon ${scan.status}`}>
                 {scan.status === 'completed' ? (

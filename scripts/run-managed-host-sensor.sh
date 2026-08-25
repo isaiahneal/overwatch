@@ -8,4 +8,4 @@ if [[ ! -r "$token_file" ]]; then
 fi
 
 export OVERWATCH_SENSOR_TOKEN="$(/usr/bin/xxd -p -c 256 "$token_file" | /usr/bin/tr -d '\n')"
-exec ${HOME}/overwatch/bin/overwatch sensor run --host-only
+exec ${HOME}/overwatch/bin/overwatch-sensor-live --interface "${OVERWATCH_CAPTURE_INTERFACE:-en8}"

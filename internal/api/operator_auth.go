@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"net"
 	"net/http"
 	"strings"
@@ -36,6 +37,10 @@ func (server *Server) operatorAccess(next http.Handler) http.Handler {
 		}
 		operator, err := server.authenticateOperator(request)
 		if err != nil {
+			if !errors.Is(err, storage.ErrNotFound) {
+				server.internalError(writer, request, err)
+				return
+			}
 			writeError(writer, request, http.StatusUnauthorized, "authentication_required", "operator authentication is required")
 			return
 		}
@@ -102,6 +107,10 @@ func (server *Server) authSession(writer http.ResponseWriter, request *http.Requ
 	}
 	operator, err := server.authenticateOperator(request)
 	if err != nil {
+		if !errors.Is(err, storage.ErrNotFound) {
+			server.internalError(writer, request, err)
+			return
+		}
 		writeJSON(writer, http.StatusOK, contracts.AuthSession{Enabled: true, Authenticated: false})
 		return
 	}
@@ -193,6 +202,10 @@ func (server *Server) authLogin(writer http.ResponseWriter, request *http.Reques
 func (server *Server) authLogout(writer http.ResponseWriter, request *http.Request) {
 	if server.config.Authentication.OperatorEnabled {
 		operator, err := server.authenticateOperator(request)
+		if err != nil && !errors.Is(err, storage.ErrNotFound) {
+			server.internalError(writer, request, err)
+			return
+		}
 		if err == nil {
 			provided := request.Header.Get("X-CSRF-Token")
 			if provided == "" || subtle.ConstantTimeCompare([]byte(auth.HashOpaqueToken(provided)), []byte(operator.CSRFHash)) != 1 {

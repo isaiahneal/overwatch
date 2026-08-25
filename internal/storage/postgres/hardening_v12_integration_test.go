@@ -770,4 +770,18 @@ func TestV12AssetDestinationSuppressionCandidatesAreCanonicalAndDeduplicated(t *
 	if candidates := assetDestinationSuppressionCandidates("", "api.example.com", map[string]any{"destination_ip": "203.0.113.91"}); len(candidates) != 0 {
 		t.Fatalf("asset-scoped candidates without an asset=%v", candidates)
 	}
+	longSubject := strings.Repeat("x", 511) + "界" + strings.Repeat("y", 88)
+	boundedSubject := strings.Repeat("x", 511) + "界"
+	longCandidates := assetDestinationSuppressionCandidates("asset-candidate", boundedString(longSubject, 512), map[string]any{"subject": longSubject})
+	if fmt.Sprint(longCandidates) != fmt.Sprint([]string{"asset-candidate|" + boundedSubject, "asset-candidate|" + longSubject}) {
+		t.Fatalf("long subject candidates do not preserve bounded and full identities: %v", longCandidates)
+	}
+	mappedCandidates := assetDestinationSuppressionCandidates("asset-candidate", "0:0:0:0:0:ffff:c000:201", map[string]any{"destination_ip": "::ffff:192.0.2.1"})
+	if fmt.Sprint(mappedCandidates) != fmt.Sprint([]string{"asset-candidate|192.0.2.1"}) {
+		t.Fatalf("IPv4-mapped IPv6 candidates=%v want unmapped IPv4 identity", mappedCandidates)
+	}
+	spaceCandidates := assetDestinationSuppressionCandidates("asset-candidate", "\tExample.COM\t", map[string]any{"subject": "\tExample.COM\t"})
+	if fmt.Sprint(spaceCandidates) != fmt.Sprint([]string{"asset-candidate|example.com"}) {
+		t.Fatalf("whitespace-wrapped candidates=%v want Go TrimSpace domain identity", spaceCandidates)
+	}
 }

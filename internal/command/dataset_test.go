@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/isaiahneal/overwatch/internal/enrichment"
 	"github.com/isaiahneal/overwatch/pkg/contracts"
 )
 
@@ -202,6 +203,94 @@ func TestDatasetRegistryFailureRollsBackValidatedReplacement(t *testing.T) {
 	assertNoDatasetStageFiles(t, directory, destination)
 }
 
+func TestDatasetDirectorySyncPrecedesRegistryCommit(t *testing.T) {
+	directory := t.TempDir()
+	destination := filepath.Join(directory, "oui.csv")
+	if err := os.WriteFile(destination, []byte(validOUIFixture), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	candidatePath := filepath.Join(directory, "candidate.csv")
+	candidate := strings.Replace(validOUIFixture, "Fixture Networks", "Durable Networks", 1)
+	if err := os.WriteFile(candidatePath, []byte(candidate), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	events := []string{}
+	originalSync := datasetSyncDirectory
+	datasetSyncDirectory = func(path string) error {
+		events = append(events, "directory-sync")
+		return originalSync(path)
+	}
+	t.Cleanup(func() { datasetSyncDirectory = originalSync })
+	registry := &recordingDatasetRegistry{onUpsert: func() { events = append(events, "registry-upsert") }}
+	spec := datasetSpec{Name: datasetOUI, Type: "vendor-prefix", Path: destination, Format: "ieee-registry-csv", MaximumBytes: 4096}
+
+	if _, err := importDataset(context.Background(), registry, spec, contracts.DatasetState{}, candidatePath, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"directory-sync", "registry-upsert", "directory-sync"}
+	if strings.Join(events, ",") != strings.Join(want, ",") {
+		t.Fatalf("durability events = %v, want %v", events, want)
+	}
+}
+
+func TestDatasetDirectorySyncFailureRestoresPreviousBytesBeforeFailureState(t *testing.T) {
+	directory := t.TempDir()
+	destination := filepath.Join(directory, "oui.csv")
+	previousBytes := []byte(validOUIFixture)
+	if err := os.WriteFile(destination, previousBytes, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	candidatePath := filepath.Join(directory, "candidate.csv")
+	candidate := strings.Replace(validOUIFixture, "Fixture Networks", "Unsynced Networks", 1)
+	if err := os.WriteFile(candidatePath, []byte(candidate), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	events := []string{}
+	originalSync := datasetSyncDirectory
+	syncCalls := 0
+	datasetSyncDirectory = func(path string) error {
+		syncCalls++
+		events = append(events, "directory-sync")
+		if syncCalls == 1 {
+			return errors.New("fixture directory sync failure")
+		}
+		return originalSync(path)
+	}
+	t.Cleanup(func() { datasetSyncDirectory = originalSync })
+	registry := &recordingDatasetRegistry{onUpsert: func() { events = append(events, "registry-upsert") }}
+	spec := datasetSpec{Name: datasetOUI, Type: "vendor-prefix", Path: destination, Format: "ieee-registry-csv", MaximumBytes: 4096}
+
+	previous := contracts.DatasetState{
+		Name:      datasetOUI,
+		Type:      "vendor-prefix",
+		LocalPath: destination,
+		Format:    "ieee-registry-csv",
+		Valid:     true,
+		Checksum:  "sha256:previous",
+	}
+	state, err := importDataset(context.Background(), registry, spec, previous, candidatePath, time.Now())
+	if err == nil || !strings.Contains(err.Error(), "fsync dataset directory after replacement") {
+		t.Fatalf("directory sync failure = %v", err)
+	}
+	contents, readErr := os.ReadFile(destination)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if !bytes.Equal(contents, previousBytes) {
+		t.Fatalf("directory sync failure left replacement live: %q", contents)
+	}
+	if !state.Valid || state.Checksum != "sha256:previous" || state.LastError == "" {
+		t.Fatalf("failure state does not retain previous registry facts: %+v", state)
+	}
+	want := []string{"directory-sync", "directory-sync", "registry-upsert"}
+	if strings.Join(events, ",") != strings.Join(want, ",") {
+		t.Fatalf("rollback events = %v, want %v", events, want)
+	}
+	assertNoDatasetStageFiles(t, directory, destination)
+}
+
 func TestDatasetSuccessfulStateExpiresAndBecomesStale(t *testing.T) {
 	directory := t.TempDir()
 	destination := filepath.Join(directory, "oui.csv")
@@ -300,7 +389,7 @@ func FuzzDatasetControlValidators(f *testing.F) {
 		if len(publicSuffixRule) > 4096 || len(updateURL) > 4096 {
 			return
 		}
-		_, _ = validatePublicSuffixRule(publicSuffixRule)
+		_, _ = enrichment.ParsePublicSuffixList(strings.NewReader(publicSuffixRule), 1)
 		_, _ = parseDatasetUpdateURL(updateURL)
 	})
 }
@@ -322,6 +411,7 @@ type recordingDatasetRegistry struct {
 	state     contracts.DatasetState
 	upserts   int
 	upsertErr error
+	onUpsert  func()
 }
 
 func (registry *recordingDatasetRegistry) ListDatasets(context.Context) ([]contracts.DatasetState, error) {
@@ -330,6 +420,9 @@ func (registry *recordingDatasetRegistry) ListDatasets(context.Context) ([]contr
 
 func (registry *recordingDatasetRegistry) UpsertDataset(_ context.Context, state contracts.DatasetState) error {
 	registry.upserts++
+	if registry.onUpsert != nil {
+		registry.onUpsert()
+	}
 	if registry.upsertErr != nil {
 		return registry.upsertErr
 	}

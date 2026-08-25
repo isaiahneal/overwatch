@@ -31,7 +31,7 @@ production runtime and there is no duplicate Python business logic.
 | Command | Verifies |
 |---|---|
 | `make test` | Go unit/fuzz-seed tests and Vitest components |
-| `make integration` | Starts PostgreSQL 18, then runs empty/upgrade migration and v1.2 integration slices |
+| `make integration` | Starts PostgreSQL 18, then runs empty/upgrade migration and v1.2/v1.3 integration slices |
 | `make integration-test` | Runs the same tests against `OVERWATCH_TEST_DATABASE_URL` without managing the database |
 | `make lint-go` | Pinned curated golangci-lint correctness/security rules and Go formatting |
 | `make lint` | Go lint plus ESLint, Prettier, and strict TypeScript |
@@ -39,19 +39,20 @@ production runtime and there is no duplicate Python business logic.
 | `make check` | Lint, generated code, unit, production builds, protobuf syntax, and Go race tests |
 | `make e2e` | Chromium desktop/mobile, Axe, core asset flow, console errors |
 | `make benchmark` | Flow update/serialization, 1k/10k/100k capacity workloads, synthetic PCAP replay, and Suricata parsing |
-| `make benchmark-db` | PostgreSQL DNS/evidence/timeline/search scale cases and representative query plans |
+| `make benchmark-db` | PostgreSQL DNS/evidence/timeline/search scale cases, representative query plans, and the bounded 1k production-ingestion smoke benchmark |
+| `make benchmark-db-full` | Opt-in 1k/10k/100k production control-plane ingestion and persistence measurement; the complete run measured 60m58.626s on the Apple M3 Max development host and has a 90-minute harness ceiling |
 | `make security` | govulncheck 1.7.0 and high-severity npm audit |
 | `make build` | CLI, server, replay-only sensor, and optimized frontend artifacts |
 | `make build-sensor-replay` | Explicit no-libpcap sensor artifact |
 | `make build-sensor-live` | Explicit CGO/libpcap live sensor artifact |
 | `make container-build` | Server and replay-only sensor images |
-| `make release-check` | Full integration/E2E/security/benchmark/live/container local release acceptance |
+| `make release-check` | Full integration/E2E/security, all three control-plane ingestion scales through 100k, live-build, and container local release acceptance |
 
 The database integration test creates a unique PostgreSQL schema and drops only
 that schema after completion. It verifies an empty migration, duplicate replay,
 one strong identity under concurrent updates, bidirectional flow counters,
 service/detection creation, reversible merge/split, foreign-key behavior, and
-retention preview/application. The v1.2 slices add prior-level upgrade,
+retention preview/application. The v1.2/v1.3 slices add prior-level upgrade,
 Suricata/Community ID replay, baseline maturity and volume/role/infrastructure
 rules, investigation correlation, suppressions, scan-diff persistence,
 authentication expiration/revocation, search bounds, and local enrichment
@@ -86,9 +87,9 @@ go test ./internal/capture
 
 `.github/workflows/ci.yml` defines Linux/macOS Go/race/vet checks, PostgreSQL 18
 integration, pinned-lock frontend verification, dependency audit, production
-build, and container build. CI definition is present but was not run by a remote
-provider during this local rebuild; local commands remain the evidence for this
-release.
+build, and container build. A release hand-off must identify the exact pushed
+commit and confirm that commit's remote checks separately from the local gate;
+the workflow definition alone is not release evidence.
 
 ## Generated contracts
 

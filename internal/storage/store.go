@@ -8,7 +8,11 @@ import (
 	"github.com/isaiahneal/overwatch/pkg/contracts"
 )
 
-var ErrNotFound = errors.New("not found")
+var (
+	ErrNotFound     = errors.New("not found")
+	ErrInvalidInput = errors.New("invalid input")
+	ErrConflict     = errors.New("conflict")
+)
 
 type IngestResult struct {
 	Duplicate bool   `json:"duplicate"`
@@ -55,9 +59,12 @@ type Store interface {
 	MergeAssets(context.Context, string, string, string, string) (contracts.IdentityAction, error)
 	SplitAsset(context.Context, string, string, string) (contracts.IdentityAction, error)
 	ListFlows(context.Context, ListOptions) (contracts.Page[contracts.Flow], error)
+	GetFlow(context.Context, string) (contracts.Flow, error)
 	ListAlerts(context.Context, ListOptions) (contracts.Page[contracts.Alert], error)
+	GetAlert(context.Context, string) (contracts.Alert, error)
 	UpdateAlert(context.Context, string, string, string, string) (contracts.Alert, error)
 	ListScans(context.Context, ListOptions) (contracts.Page[contracts.ScanRun], error)
+	GetScan(context.Context, string) (contracts.ScanRun, error)
 	ScanDiff(context.Context, string) (contracts.ScanDiff, error)
 	SensorExists(context.Context, string) (bool, error)
 	ListSensors(context.Context) ([]contracts.Sensor, error)

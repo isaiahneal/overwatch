@@ -148,6 +148,22 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/flows/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations['getFlow'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/alerts': {
     parameters: {
       query?: never;
@@ -156,6 +172,22 @@ export interface paths {
       cookie?: never;
     };
     get: operations['listAlerts'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/alerts/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations['getAlert'];
     put?: never;
     post?: never;
     delete?: never;
@@ -318,6 +350,22 @@ export interface paths {
     get?: never;
     put?: never;
     post: operations['cancelScan'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/scans/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations['getScan'];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -527,6 +575,201 @@ export interface components {
         request_id: string;
       };
     };
+    VersionInfo: {
+      product: string;
+      version: string;
+      go_version: string;
+      os: string;
+      arch: string;
+    };
+    Summary: {
+      active_assets: number;
+      new_assets: number;
+      open_alerts: number;
+      critical_alerts: number;
+      recent_scans: number;
+      sensor_packet_drops: number;
+      /** Format: date-time */
+      generated_at: string;
+    };
+    EmptyObject: Record<string, never>;
+    LoginInput: {
+      /** Format: password */
+      password: string;
+    };
+    CancelScanResponse: {
+      /** @constant */
+      status: 'cancelling';
+    };
+    LogoutResponse: {
+      /** @constant */
+      logged_out: true;
+    };
+    NetworkSuggestion: {
+      interface: string;
+      address: string;
+      cidr: string;
+    };
+    NetworkSuggestionResponse: {
+      items: components['schemas']['NetworkSuggestion'][];
+    };
+    RedactedConfig: {
+      /** @constant */
+      config_version: 1;
+      server: components['schemas']['ServerConfig'];
+      database: components['schemas']['DatabaseConfig'];
+      sensor: components['schemas']['SensorConfig'];
+      capture: components['schemas']['CaptureConfig'];
+      authorized_scopes: string[] | null;
+      scan_profiles: {
+        [key: string]: components['schemas']['ScanProfileConfig'];
+      } | null;
+      detections: components['schemas']['DetectionsConfig'];
+      retention: components['schemas']['RetentionConfig'];
+      privacy: components['schemas']['PrivacyConfig'];
+      telemetry: components['schemas']['TelemetryConfig'];
+      authentication: components['schemas']['AuthenticationConfig'];
+      ai: components['schemas']['AIConfig'];
+      adapters: components['schemas']['AdaptersConfig'];
+      enrichment: components['schemas']['EnrichmentConfig'];
+      threat_intelligence: components['schemas']['ThreatIntelligenceConfig'];
+      host_intelligence: components['schemas']['HostIntelligenceConfig'];
+    };
+    ServerConfig: {
+      listen_address: string;
+      /** @description Absolute control-plane URL with any user information removed */
+      public_base_url: string;
+      tls_certificate_file: string;
+      tls_private_key_file: string;
+      /**
+       * Format: int64
+       * @description Duration in nanoseconds
+       */
+      read_timeout: number;
+      /**
+       * Format: int64
+       * @description Duration in nanoseconds
+       */
+      write_timeout: number;
+      /** Format: int64 */
+      request_body_limit_bytes: number;
+    };
+    DatabaseConfig: {
+      /** @description PostgreSQL URL with user information removed */
+      url: string;
+      /** Format: int32 */
+      max_connections: number;
+      /** Format: int32 */
+      min_connections: number;
+    };
+    SensorConfig: {
+      id: components['schemas']['SensorID'];
+      name: string;
+      coverage_mode: components['schemas']['CoverageMode'];
+      /** @description Absolute control-plane URL with any user information removed */
+      control_plane_url: string;
+      spool_directory: string;
+      /** Format: int64 */
+      spool_max_bytes: number;
+      queue_capacity: number;
+    };
+    CaptureConfig: {
+      interface: string;
+      promiscuous: boolean;
+      payload_retention: boolean;
+      http_metadata: boolean;
+    };
+    ScanProfileConfig: {
+      /**
+       * Format: int64
+       * @description Duration in nanoseconds
+       */
+      timeout: number;
+      batch_size: number;
+      max_parallel_batches: number;
+      service_detection: boolean;
+    };
+    DetectionsConfig: {
+      rules: {
+        [key: string]: boolean;
+      } | null;
+    };
+    RetentionConfig: {
+      observations_days: number;
+      flows_days: number;
+      audit_days: number;
+    };
+    PrivacyConfig: {
+      retain_payloads: boolean;
+      retain_http_metadata: boolean;
+      redact_domains: boolean;
+    };
+    TelemetryConfig: {
+      enabled: boolean;
+      path: string;
+    };
+    AuthenticationConfig: {
+      /** @description Always empty in the redacted response */
+      sensor_tokens: Record<string, never>;
+      operator_enabled: boolean;
+      /**
+       * Format: int64
+       * @description Duration in nanoseconds
+       */
+      session_ttl: number;
+      max_sessions: number;
+    };
+    AIConfig: {
+      enabled: boolean;
+      provider: string;
+      model: string;
+    };
+    AdapterConfig: {
+      enabled: boolean;
+    };
+    AdaptersConfig: {
+      zeek: components['schemas']['AdapterConfig'];
+      suricata: components['schemas']['AdapterConfig'];
+    };
+    GeoIPConfig: {
+      database_path: string;
+      source: string;
+    };
+    DatasetFileConfig: {
+      path: string;
+      source: string;
+    };
+    EnrichmentConfig: {
+      geoip: components['schemas']['GeoIPConfig'];
+      asn: components['schemas']['DatasetFileConfig'];
+      oui: components['schemas']['DatasetFileConfig'];
+      public_suffix: components['schemas']['DatasetFileConfig'];
+      cloud_ranges: components['schemas']['DatasetFileConfig'];
+      /** Format: int64 */
+      max_dataset_bytes: number;
+      /**
+       * Format: int64
+       * @description Duration in nanoseconds
+       */
+      dataset_max_age: number;
+    };
+    ThreatIntelligenceConfig: {
+      watched_country_codes: string[] | null;
+    };
+    HostIntelligenceConfig: {
+      enabled: boolean;
+      /**
+       * Format: int64
+       * @description Duration in nanoseconds
+       */
+      interval: number;
+      /** @description Null, empty, or a single redaction marker; configured paths are never returned */
+      watch_paths: '[configured paths redacted]'[] | null;
+      max_processes: number;
+      max_files: number;
+      /** Format: int64 */
+      hash_max_bytes: number;
+    };
     /** @enum {string} */
     AssetRole:
       | 'workstation'
@@ -543,6 +786,70 @@ export interface components {
       role: components['schemas']['AssetRole'];
       reason?: string;
     };
+    LifecycleActionInput: {
+      reason?: string;
+    };
+    Evidence: {
+      id: string;
+      source: string;
+      summary: string;
+      confidence: number;
+    };
+    Service: {
+      port: number;
+      protocol: string;
+      name: string;
+      product?: string;
+      version?: string;
+      extra_info?: string;
+      confidence?: number;
+    };
+    Asset: {
+      id: string;
+      display_name: string;
+      user_label?: string;
+      device_type: string;
+      role: components['schemas']['AssetRole'];
+      this_device: boolean;
+      vendor?: string;
+      identity_confidence: number;
+      confidence_reason: string;
+      identity_evidence: components['schemas']['Evidence'][];
+      /** Format: date-time */
+      first_seen: string;
+      /** Format: date-time */
+      last_seen: string;
+      macs: string[];
+      ips: string[];
+      hostnames: string[];
+      services: components['schemas']['Service'][];
+      tags: string[];
+    };
+    AssetPage: {
+      items: components['schemas']['Asset'][];
+      next_cursor?: string;
+    };
+    MergeAssetInput: {
+      target_id: string;
+      reason: string;
+    };
+    SplitAssetInput: {
+      reason: string;
+    };
+    IdentityAction: {
+      id: string;
+      /** @enum {string} */
+      action: 'merge' | 'split';
+      source_asset_id: string;
+      target_asset_id?: string;
+      actor: string;
+      reason: string;
+      reversible_data: {
+        [key: string]: unknown;
+      };
+      /** Format: date-time */
+      occurred_at: string;
+    };
     /** @enum {string} */
     CoverageMode:
       | 'host-local'
@@ -553,6 +860,105 @@ export interface components {
       | 'adapter-import'
       | 'unknown';
     SensorID: string;
+    EventIdentifier: string;
+    /** @enum {string} */
+    EventKind: 'network.observation' | 'service.observation' | 'sensor.health' | 'host.observation';
+    EventEndpoint: {
+      mac?: string;
+      ip?: string;
+      port?: number;
+      hostname?: string;
+    };
+    SensorHealthEvent: {
+      /** @enum {string} */
+      capture_state: 'unknown' | 'ready' | 'running' | 'degraded' | 'stopped' | 'unavailable';
+      /** @enum {string} */
+      coverage_mode?:
+        | ''
+        | 'host-local'
+        | 'gateway'
+        | 'bridge'
+        | 'mirror-port'
+        | 'pcap-replay'
+        | 'adapter-import'
+        | 'unknown';
+      capabilities?: string[];
+      packet_rate?: number;
+      packet_drops?: number;
+      decode_failures?: number;
+      flow_table_entries?: number;
+      flow_table_capacity?: number;
+      capacity_flow_flushes?: number;
+      event_queue_entries?: number;
+      event_queue_capacity?: number;
+      spool_bytes?: number;
+      spool_capacity_bytes?: number;
+      spool_rejected_events?: number;
+      /** Format: date-time */
+      last_successful_delivery?: string;
+      capture_to_ingestion_lag_ms?: number;
+      clock_drift_ms?: number;
+    };
+    HostObservation: {
+      /** @enum {string} */
+      type: 'coverage' | 'process' | 'file' | 'memory';
+      subject: string;
+      pid?: number;
+      parent_pid?: number;
+      uid?: number;
+      username?: string;
+      executable?: string;
+      path?: string;
+      sha256?: string;
+      indicators?: string[];
+      coverage?: string[];
+      processes_seen?: number;
+      files_seen?: number;
+      memory_regions_seen?: number;
+    };
+    /** @description Metadata-only sensor event. Network and service observations require a source with an IP or MAC; service observations also require service, sensor health requires health, and host observations require host. */
+    Event: {
+      /** @constant */
+      schema_version: 1;
+      event_id: components['schemas']['EventIdentifier'];
+      idempotency_key: components['schemas']['EventIdentifier'];
+      sensor_id: components['schemas']['SensorID'];
+      kind: components['schemas']['EventKind'];
+      /** Format: date-time */
+      observed_at: string;
+      interface?: string;
+      vlan?: number;
+      /** @enum {integer} */
+      ip_version?: 0 | 4 | 6;
+      transport?: string;
+      source?: components['schemas']['EventEndpoint'];
+      destination?: components['schemas']['EventEndpoint'];
+      packets?: number;
+      bytes?: number;
+      tcp_flags?: number;
+      direction?: string;
+      observation_source?: string;
+      community_id?: string;
+      /** @description Empty when unavailable; otherwise the bounded fingerprint emitted by a supported source. */
+      ja4?: string;
+      partial?: boolean;
+      capture_complete?: boolean;
+      /** @enum {string} */
+      flush_reason?: '' | 'idle-timeout' | 'active-timeout' | 'capacity' | 'shutdown' | 'manual';
+      service?: components['schemas']['Service'];
+      health?: components['schemas']['SensorHealthEvent'];
+      host?: components['schemas']['HostObservation'];
+      evidence: components['schemas']['Evidence'][];
+      metadata?: {
+        [key: string]: unknown;
+      };
+    };
+    IngestResult: {
+      duplicate: boolean;
+      asset_id?: string;
+      flow_id?: string;
+      alert_id?: string;
+    };
     Sensor: {
       id: components['schemas']['SensorID'];
       name: string;
@@ -616,6 +1022,7 @@ export interface components {
       shared_destination: boolean;
     };
     FlowEnrichment: {
+      endpoint_ip?: string;
       asn?: number;
       asn_organization?: string;
       network_prefix?: string;
@@ -699,6 +1106,10 @@ export interface components {
       /** @enum {string} */
       flush_reason?: 'idle-timeout' | 'active-timeout' | 'capacity' | 'shutdown' | 'manual';
       domain_attributions: components['schemas']['DomainAttribution'][];
+      /** @enum {string} */
+      domain_attribution_status: 'exact' | 'inferred' | 'ambiguous' | 'unavailable';
+      domain_attribution_reason: string;
+      domain_attribution_candidates: number;
       enrichment: components['schemas']['FlowEnrichment'];
     };
     FlowPage: {
@@ -783,6 +1194,37 @@ export interface components {
     };
     SearchResponse: {
       items: components['schemas']['SearchResult'][];
+    };
+    AlertEvidence: {
+      id: string;
+      source: string;
+      summary: string;
+      confidence: number;
+    };
+    Alert: {
+      id: string;
+      rule_id: string;
+      title: string;
+      /** @enum {string} */
+      severity: 'informational' | 'low' | 'medium' | 'high' | 'critical';
+      confidence: number;
+      /** @enum {string} */
+      status: 'open' | 'acknowledged' | 'resolved' | 'suppressed';
+      asset_id?: string;
+      why: string;
+      recommendation: string;
+      evidence: components['schemas']['AlertEvidence'][];
+      /** Format: date-time */
+      first_occurrence: string;
+      /** Format: date-time */
+      last_occurrence: string;
+      occurrence_count: number;
+      metadata?: {
+        [key: string]: unknown;
+      };
+    };
+    AlertPage: {
+      items: components['schemas']['Alert'][];
     };
     /** @enum {string} */
     SuppressionScope:
@@ -894,8 +1336,8 @@ export interface components {
       source: string;
       local_path: string;
       format: string;
-      version: string;
-      checksum: string;
+      version?: string;
+      checksum?: string;
       /** Format: date-time */
       downloaded_at?: string;
       /** Format: date-time */
@@ -904,7 +1346,7 @@ export interface components {
       last_validated_at?: string;
       /** Format: date-time */
       last_update_attempt?: string;
-      last_error: string;
+      last_error?: string;
       /** Format: date-time */
       expires_at?: string;
       stale: boolean;
@@ -971,6 +1413,24 @@ export interface components {
         'application/json': components['schemas']['APIError'];
       };
     };
+    /** @description Same-origin or CSRF verification failed */
+    Forbidden: {
+      headers: {
+        [name: string]: unknown;
+      };
+      content: {
+        'application/json': components['schemas']['APIError'];
+      };
+    };
+    /** @description Content-Type must be application/json */
+    UnsupportedMediaType: {
+      headers: {
+        [name: string]: unknown;
+      };
+      content: {
+        'application/json': components['schemas']['APIError'];
+      };
+    };
   };
   parameters: {
     ID: string;
@@ -997,8 +1457,11 @@ export interface operations {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          'application/json': components['schemas']['VersionInfo'];
+        };
       };
+      401: components['responses']['Unauthorized'];
     };
   };
   getSummary: {
@@ -1015,7 +1478,19 @@ export interface operations {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          'application/json': components['schemas']['Summary'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      /** @description Summary query failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
       };
     };
   };
@@ -1037,7 +1512,28 @@ export interface operations {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          'application/json': components['schemas']['AssetPage'];
+        };
+      };
+      /** @description Result limit or cursor failed bounded validation */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      /** @description Asset listing failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
       };
     };
   };
@@ -1057,9 +1553,21 @@ export interface operations {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          'application/json': components['schemas']['Asset'];
+        };
       };
+      401: components['responses']['Unauthorized'];
       404: components['responses']['NotFound'];
+      /** @description Asset lookup failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
     };
   };
   updateAssetRole: {
@@ -1082,7 +1590,31 @@ export interface operations {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          'application/json': components['schemas']['Asset'];
+        };
+      };
+      /** @description Role or reason failed bounded validation */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
+      404: components['responses']['NotFound'];
+      415: components['responses']['UnsupportedMediaType'];
+      /** @description Role update failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
       };
     };
   };
@@ -1112,6 +1644,26 @@ export interface operations {
           'application/json': components['schemas']['TimelinePage'];
         };
       };
+      /** @description Timeline limit, cursor, time range, or type filter failed bounded validation */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      404: components['responses']['NotFound'];
+      /** @description Asset timeline lookup failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
     };
   };
   mergeAssetIdentity: {
@@ -1123,14 +1675,51 @@ export interface operations {
       };
       cookie?: never;
     };
-    requestBody?: never;
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['MergeAssetInput'];
+      };
+    };
     responses: {
       /** @description Reversible audited merge */
       200: {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          'application/json': components['schemas']['IdentityAction'];
+        };
+      };
+      /** @description Merge input failed bounded validation */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
+      404: components['responses']['NotFound'];
+      /** @description Source or target is already part of a merge */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+      415: components['responses']['UnsupportedMediaType'];
+      /** @description Identity merge failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
       };
     };
   };
@@ -1143,14 +1732,51 @@ export interface operations {
       };
       cookie?: never;
     };
-    requestBody?: never;
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SplitAssetInput'];
+      };
+    };
     responses: {
       /** @description Reversible audited split */
       200: {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          'application/json': components['schemas']['IdentityAction'];
+        };
+      };
+      /** @description Split input failed bounded validation */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
+      404: components['responses']['NotFound'];
+      /** @description Asset is not currently merged */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+      415: components['responses']['UnsupportedMediaType'];
+      /** @description Identity split failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
       };
     };
   };
@@ -1175,11 +1801,66 @@ export interface operations {
           'application/json': components['schemas']['FlowPage'];
         };
       };
+      /** @description Result limit or cursor failed bounded validation */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      /** @description Flow listing failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+    };
+  };
+  getFlow: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: components['parameters']['ID'];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Exact retained flow with endpoint, enrichment, and attribution detail */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Flow'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      404: components['responses']['NotFound'];
+      /** @description Flow lookup failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
     };
   };
   listAlerts: {
     parameters: {
-      query?: never;
+      query?: {
+        limit?: components['parameters']['Limit'];
+        status?: 'open' | 'acknowledged' | 'resolved' | 'suppressed';
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -1191,7 +1872,61 @@ export interface operations {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          'application/json': components['schemas']['AlertPage'];
+        };
+      };
+      /** @description Result limit failed bounded validation */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      /** @description Alert listing failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+    };
+  };
+  getAlert: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: components['parameters']['ID'];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Exact retained explainable alert */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Alert'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      404: components['responses']['NotFound'];
+      /** @description Alert lookup failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
       };
     };
   };
@@ -1205,14 +1940,42 @@ export interface operations {
       };
       cookie?: never;
     };
-    requestBody?: never;
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['LifecycleActionInput'];
+      };
+    };
     responses: {
       /** @description Audited alert update */
       200: {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          'application/json': components['schemas']['Alert'];
+        };
+      };
+      /** @description Alert action or JSON request failed validation */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
+      404: components['responses']['NotFound'];
+      415: components['responses']['UnsupportedMediaType'];
+      /** @description Alert update failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
       };
     };
   };
@@ -1238,6 +2001,25 @@ export interface operations {
           'application/json': components['schemas']['InvestigationPage'];
         };
       };
+      /** @description Result limit or cursor failed bounded validation */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      /** @description Investigation listing failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
     };
   };
   getInvestigation: {
@@ -1260,7 +2042,17 @@ export interface operations {
           'application/json': components['schemas']['Investigation'];
         };
       };
+      401: components['responses']['Unauthorized'];
       404: components['responses']['NotFound'];
+      /** @description Investigation lookup failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
     };
   };
   listInvestigationEvidence: {
@@ -1286,7 +2078,26 @@ export interface operations {
           'application/json': components['schemas']['InvestigationEvidencePage'];
         };
       };
+      /** @description Evidence result limit or cursor failed bounded validation */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
       404: components['responses']['NotFound'];
+      /** @description Investigation evidence lookup failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
     };
   };
   updateInvestigation: {
@@ -1299,20 +2110,49 @@ export interface operations {
       };
       cookie?: never;
     };
-    requestBody?: never;
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['LifecycleActionInput'];
+      };
+    };
     responses: {
       /** @description Audited investigation lifecycle update */
       200: {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          'application/json': components['schemas']['Investigation'];
+        };
+      };
+      /** @description Investigation action or JSON request failed validation */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
+      404: components['responses']['NotFound'];
+      415: components['responses']['UnsupportedMediaType'];
+      /** @description Investigation update failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
       };
     };
   };
   globalSearch: {
     parameters: {
       query: {
+        /** @description Search text whose UTF-8 encoding must not exceed 256 bytes */
         q: string;
         limit?: number;
       };
@@ -1329,6 +2169,25 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['SearchResponse'];
+        };
+      };
+      /** @description Search query or result limit failed bounded validation */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      /** @description Indexed search failed; the sanitized response includes a request ID for log correlation */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
         };
       };
     };
@@ -1352,6 +2211,25 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['SuppressionPage'];
+        };
+      };
+      /** @description Result limit or cursor failed bounded validation */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      /** @description Suppression listing failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
         };
       };
     };
@@ -1378,6 +2256,28 @@ export interface operations {
           'application/json': components['schemas']['Suppression'];
         };
       };
+      /** @description Suppression failed bounded validation */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
+      404: components['responses']['NotFound'];
+      415: components['responses']['UnsupportedMediaType'];
+      /** @description Suppression creation failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
     };
   };
   deleteSuppression: {
@@ -1397,6 +2297,18 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+      401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
+      404: components['responses']['NotFound'];
+      /** @description Suppression deletion failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
       };
     };
   };
@@ -1418,6 +2330,25 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['ScanPage'];
+        };
+      };
+      /** @description Result limit failed bounded validation */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      /** @description Scan listing failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
         };
       };
     };
@@ -1453,6 +2384,9 @@ export interface operations {
           'application/json': components['schemas']['APIError'];
         };
       };
+      401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
+      415: components['responses']['UnsupportedMediaType'];
       /** @description Sensor identity lookup failed */
       500: {
         headers: {
@@ -1462,7 +2396,7 @@ export interface operations {
           'application/json': components['schemas']['APIError'];
         };
       };
-      /** @description Scan scheduler capacity temporarily unavailable; retry later */
+      /** @description Scan scheduler capacity or an operational dependency is temporarily unavailable; retry later */
       503: {
         headers: {
           'Retry-After'?: number;
@@ -1483,14 +2417,66 @@ export interface operations {
       };
       cookie?: never;
     };
-    requestBody?: never;
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['EmptyObject'];
+      };
+    };
     responses: {
       /** @description Cancellation requested */
       202: {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          'application/json': components['schemas']['CancelScanResponse'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
+      404: components['responses']['NotFound'];
+      415: components['responses']['UnsupportedMediaType'];
+      /** @description Scan cancellation failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+    };
+  };
+  getScan: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: components['parameters']['ID'];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Exact retained scan run and effective execution metadata */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScanRun'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      404: components['responses']['NotFound'];
+      /** @description Scan lookup failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
       };
     };
   };
@@ -1514,6 +2500,17 @@ export interface operations {
           'application/json': components['schemas']['ScanDiff'];
         };
       };
+      401: components['responses']['Unauthorized'];
+      404: components['responses']['NotFound'];
+      /** @description Scan difference lookup failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
     };
   };
   listDiscoverySuggestions: {
@@ -1525,12 +2522,24 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Attached */
+      /** @description Attached, authorized, bounded IPv4 suggestions */
       200: {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          'application/json': components['schemas']['NetworkSuggestionResponse'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      /** @description Discovery scope validation failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
       };
     };
   };
@@ -1550,6 +2559,16 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['SensorResponse'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      /** @description Sensor listing failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
         };
       };
     };
@@ -1572,6 +2591,16 @@ export interface operations {
           'application/json': components['schemas']['DatasetResponse'];
         };
       };
+      401: components['responses']['Unauthorized'];
+      /** @description Dataset listing failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
     };
   };
   getPrivacySummary: {
@@ -1592,6 +2621,16 @@ export interface operations {
           'application/json': components['schemas']['PrivacySummary'];
         };
       };
+      401: components['responses']['Unauthorized'];
+      /** @description Privacy summary failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
     };
   };
   ingestEvent: {
@@ -1601,22 +2640,85 @@ export interface operations {
       path?: never;
       cookie?: never;
     };
-    requestBody?: never;
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['Event'];
+      };
+    };
     responses: {
       /** @description Metadata event ingested idempotently */
       202: {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          'application/json': components['schemas']['IngestResult'];
+        };
+      };
+      /** @description Event JSON is malformed or does not contain exactly one object */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
       };
       401: components['responses']['Unauthorized'];
+      /** @description Cross-site mutation request rejected */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+      /** @description Event exceeds the configured ingestion body limit */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+      /** @description Content-Type is not application/json */
+      415: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
       /** @description Invalid event quarantined with bounded diagnostic context */
       422: {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+      /** @description Ingestion rate limit exceeded */
+      429: {
+        headers: {
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+      /** @description Quarantine or event persistence failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
       };
     };
   };
@@ -1634,7 +2736,19 @@ export interface operations {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          'text/event-stream': string;
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      /** @description Server-sent event streaming is unavailable */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
       };
     };
   };
@@ -1652,8 +2766,11 @@ export interface operations {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          'application/json': components['schemas']['RedactedConfig'];
+        };
       };
+      401: components['responses']['Unauthorized'];
     };
   };
   getOpenAPI: {
@@ -1670,8 +2787,11 @@ export interface operations {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          'application/yaml': string;
+        };
       };
+      401: components['responses']['Unauthorized'];
     };
   };
   getAuthSession: {
@@ -1692,6 +2812,24 @@ export interface operations {
           'application/json': components['schemas']['AuthSession'];
         };
       };
+      /** @description Authentication state lookup failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+      /** @description Operator authentication is enabled but no credential is initialized */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
     };
   };
   operatorLogin: {
@@ -1703,10 +2841,7 @@ export interface operations {
     };
     requestBody: {
       content: {
-        'application/json': {
-          /** Format: password */
-          password: string;
-        };
+        'application/json': components['schemas']['LoginInput'];
       };
     };
     responses: {
@@ -1719,13 +2854,36 @@ export interface operations {
           'application/json': components['schemas']['AuthSession'];
         };
       };
-      401: components['responses']['Unauthorized'];
-      /** @description Bounded login rate limit reached */
-      429: {
+      /** @description Login JSON is malformed or does not contain exactly one object */
+      400: {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
+      415: components['responses']['UnsupportedMediaType'];
+      /** @description Bounded login rate or concurrent verification limit reached */
+      429: {
+        headers: {
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
+      };
+      /** @description Login persistence or token generation failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
       };
     };
   };
@@ -1736,14 +2894,32 @@ export interface operations {
       path?: never;
       cookie?: never;
     };
-    requestBody?: never;
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['EmptyObject'];
+      };
+    };
     responses: {
       /** @description Session revoked and cookies expired */
       200: {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          'application/json': components['schemas']['LogoutResponse'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
+      415: components['responses']['UnsupportedMediaType'];
+      /** @description Session revocation failed internally; response details are sanitized */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['APIError'];
+        };
       };
     };
   };

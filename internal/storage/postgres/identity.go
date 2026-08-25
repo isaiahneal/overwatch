@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -16,7 +15,10 @@ import (
 
 func (s *Store) MergeAssets(ctx context.Context, sourceID, targetID, actor, reason string) (contracts.IdentityAction, error) {
 	if sourceID == "" || targetID == "" || sourceID == targetID || strings.TrimSpace(actor) == "" || strings.TrimSpace(reason) == "" {
-		return contracts.IdentityAction{}, errors.New("merge requires distinct source/target assets, actor, and reason")
+		return contracts.IdentityAction{}, fmt.Errorf("%w: merge requires distinct source/target assets, actor, and reason", storage.ErrInvalidInput)
+	}
+	if len(sourceID) > 192 || len(targetID) > 192 || len(reason) > 1024 {
+		return contracts.IdentityAction{}, fmt.Errorf("%w: merge asset IDs or reason exceed bounds", storage.ErrInvalidInput)
 	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
 	if err != nil {
@@ -35,7 +37,7 @@ func (s *Store) MergeAssets(ctx context.Context, sourceID, targetID, actor, reas
 		return contracts.IdentityAction{}, fmt.Errorf("lock target asset: %w", err)
 	}
 	if sourceMergedInto != nil || targetMergedInto != nil {
-		return contracts.IdentityAction{}, errors.New("merge source and target must both be unmerged root assets")
+		return contracts.IdentityAction{}, fmt.Errorf("%w: merge source and target must both be unmerged root assets", storage.ErrConflict)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE assets SET merged_into_asset_id=$2,version=version+1 WHERE id=$1`, sourceID, targetID); err != nil {
 		return contracts.IdentityAction{}, fmt.Errorf("merge asset: %w", err)
@@ -52,7 +54,10 @@ func (s *Store) MergeAssets(ctx context.Context, sourceID, targetID, actor, reas
 
 func (s *Store) SplitAsset(ctx context.Context, sourceID, actor, reason string) (contracts.IdentityAction, error) {
 	if sourceID == "" || strings.TrimSpace(actor) == "" || strings.TrimSpace(reason) == "" {
-		return contracts.IdentityAction{}, errors.New("split requires source asset, actor, and reason")
+		return contracts.IdentityAction{}, fmt.Errorf("%w: split requires source asset, actor, and reason", storage.ErrInvalidInput)
+	}
+	if len(sourceID) > 192 || len(reason) > 1024 {
+		return contracts.IdentityAction{}, fmt.Errorf("%w: split asset ID or reason exceeds bounds", storage.ErrInvalidInput)
 	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
 	if err != nil {
@@ -66,7 +71,7 @@ func (s *Store) SplitAsset(ctx context.Context, sourceID, actor, reason string) 
 		return contracts.IdentityAction{}, fmt.Errorf("lock split asset: %w", err)
 	}
 	if previousTarget == nil {
-		return contracts.IdentityAction{}, errors.New("asset is not currently merged")
+		return contracts.IdentityAction{}, fmt.Errorf("%w: asset is not currently merged", storage.ErrConflict)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE assets SET merged_into_asset_id=NULL,version=version+1 WHERE id=$1`, sourceID); err != nil {
 		return contracts.IdentityAction{}, fmt.Errorf("split asset: %w", err)

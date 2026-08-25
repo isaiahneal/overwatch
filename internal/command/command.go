@@ -143,9 +143,16 @@ func runMigrate(ctx context.Context, environment Environment, cfg config.Config,
 	if jsonOutput {
 		writePrettyJSON(environment.Stdout, status)
 	} else {
-		fmt.Fprintf(environment.Stdout, "Current migration: %d\nPending: %d\n", status.Current, len(status.Pending))
+		writeMigrationStatus(environment.Stdout, status)
 	}
 	return ExitOK
+}
+
+func writeMigrationStatus(writer io.Writer, status postgres.MigrationStatus) {
+	fmt.Fprintf(writer, "Current migration: %d\nPending: %d\n", status.Current, len(status.Pending))
+	for _, name := range status.Pending {
+		fmt.Fprintf(writer, "- %s\n", name)
+	}
 }
 
 func usageError(environment Environment, message string) int {
@@ -160,7 +167,7 @@ func writePrettyJSON(writer io.Writer, value any) {
 }
 
 func printHelp(writer io.Writer) {
-	fmt.Fprintln(writer, `Overwatch 1.2.0
+	fmt.Fprintf(writer, `Overwatch %s
 
 Local-first network asset intelligence and observability for authorized networks.
 
@@ -174,6 +181,8 @@ Core:
   server run                      Run the network-accessible control plane and web console
   migrate status|up               Inspect or apply PostgreSQL migrations
   retention run [--dry-run]       Apply or preview configured retention windows
+  auth login                      Create an expiring CLI session using a non-echoing prompt
+  auth logout                     Revoke and remove the current CLI session
   auth status                     Show operator credential and active-session state
   auth set-password               Set one Argon2id operator password using a non-echoing prompt
   auth revoke-sessions            Revoke every operator session
@@ -186,6 +195,8 @@ Sensor:
   sensor run --pcap <path>        Replay a PCAP through authenticated ingestion
   sensor run --zeek <path>        Ingest Zeek JSON conn.log records
   sensor run --suricata <path>    Ingest Suricata EVE flow records
+  sensor run --suricata-follow <path>
+                                  Follow rotating Suricata EVE records durably
   sensor run --interface <name>   Run the compiled live-capture backend
 
 Discovery and state:
@@ -201,8 +212,8 @@ Discovery and state:
   investigation list|show|acknowledge|resolve <id>
   scan diff <id>
   suppressions list
-  dataset list|status|update|import
-  export assets|flows`)
+  dataset list|status|update|import|re-enrich
+  export assets|flows`, version.Version)
 }
 
 func trimErrorBody(value string) string {

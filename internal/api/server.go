@@ -71,9 +71,12 @@ func (server *Server) routes() {
 	server.mux.HandleFunc("POST /api/v1/assets/{id}/merge", server.mergeAsset)
 	server.mux.HandleFunc("POST /api/v1/assets/{id}/split", server.splitAsset)
 	server.mux.HandleFunc("GET /api/v1/flows", server.listFlows)
+	server.mux.HandleFunc("GET /api/v1/flows/{id}", server.getFlow)
 	server.mux.HandleFunc("GET /api/v1/alerts", server.listAlerts)
+	server.mux.HandleFunc("GET /api/v1/alerts/{id}", server.getAlert)
 	server.mux.HandleFunc("POST /api/v1/alerts/{id}/{action}", server.updateAlert)
 	server.mux.HandleFunc("GET /api/v1/scans", server.listScans)
+	server.mux.HandleFunc("GET /api/v1/scans/{id}", server.getScan)
 	server.mux.HandleFunc("GET /api/v1/scans/{id}/diff", server.scanDiff)
 	server.mux.HandleFunc("GET /api/v1/search", server.search)
 	server.mux.HandleFunc("GET /api/v1/investigations", server.listInvestigations)
@@ -169,8 +172,16 @@ func (server *Server) mergeAsset(writer http.ResponseWriter, request *http.Reque
 		writeError(writer, request, http.StatusNotFound, "not_found", "source or target asset not found")
 		return
 	}
-	if err != nil {
+	if errors.Is(err, storage.ErrInvalidInput) {
+		writeError(writer, request, http.StatusBadRequest, "invalid_identity", err.Error())
+		return
+	}
+	if errors.Is(err, storage.ErrConflict) {
 		writeError(writer, request, http.StatusConflict, "identity_conflict", err.Error())
+		return
+	}
+	if err != nil {
+		server.internalError(writer, request, err)
 		return
 	}
 	server.bus.Publish("asset.identity_merged", action)
@@ -190,8 +201,16 @@ func (server *Server) splitAsset(writer http.ResponseWriter, request *http.Reque
 		writeError(writer, request, http.StatusNotFound, "not_found", "asset not found")
 		return
 	}
-	if err != nil {
+	if errors.Is(err, storage.ErrInvalidInput) {
+		writeError(writer, request, http.StatusBadRequest, "invalid_identity", err.Error())
+		return
+	}
+	if errors.Is(err, storage.ErrConflict) {
 		writeError(writer, request, http.StatusConflict, "identity_conflict", err.Error())
+		return
+	}
+	if err != nil {
+		server.internalError(writer, request, err)
 		return
 	}
 	server.bus.Publish("asset.identity_split", action)
@@ -216,6 +235,19 @@ func (server *Server) listFlows(writer http.ResponseWriter, request *http.Reques
 	writeJSON(writer, http.StatusOK, page)
 }
 
+func (server *Server) getFlow(writer http.ResponseWriter, request *http.Request) {
+	flow, err := server.store.GetFlow(request.Context(), request.PathValue("id"))
+	if errors.Is(err, storage.ErrNotFound) {
+		writeError(writer, request, http.StatusNotFound, "not_found", "flow not found")
+		return
+	}
+	if err != nil {
+		server.internalError(writer, request, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, flow)
+}
+
 func (server *Server) discoverySuggestions(writer http.ResponseWriter, request *http.Request) {
 	validator, err := discovery.NewScopeValidator(server.config.AuthorizedScopes, 4096)
 	if err != nil {
@@ -238,6 +270,19 @@ func (server *Server) listAlerts(writer http.ResponseWriter, request *http.Reque
 		return
 	}
 	writeJSON(writer, http.StatusOK, page)
+}
+
+func (server *Server) getAlert(writer http.ResponseWriter, request *http.Request) {
+	alert, err := server.store.GetAlert(request.Context(), request.PathValue("id"))
+	if errors.Is(err, storage.ErrNotFound) {
+		writeError(writer, request, http.StatusNotFound, "not_found", "alert not found")
+		return
+	}
+	if err != nil {
+		server.internalError(writer, request, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, alert)
 }
 
 func (server *Server) updateAlert(writer http.ResponseWriter, request *http.Request) {
@@ -280,6 +325,19 @@ func (server *Server) listScans(writer http.ResponseWriter, request *http.Reques
 		return
 	}
 	writeJSON(writer, http.StatusOK, page)
+}
+
+func (server *Server) getScan(writer http.ResponseWriter, request *http.Request) {
+	scan, err := server.store.GetScan(request.Context(), request.PathValue("id"))
+	if errors.Is(err, storage.ErrNotFound) {
+		writeError(writer, request, http.StatusNotFound, "not_found", "scan not found")
+		return
+	}
+	if err != nil {
+		server.internalError(writer, request, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, scan)
 }
 
 func (server *Server) listSensors(writer http.ResponseWriter, request *http.Request) {

@@ -3,7 +3,7 @@ server:
   # Loopback is the safe default. A non-loopback address is rejected unless
   # operator authentication is enabled and an operator password is initialized.
   listen_address: "127.0.0.1:7842"
-  # Change this to the authenticated HTTPS LAN URL when deliberately enabling LAN access.
+  # Change this to an authenticated private/trusted-LAN HTTPS URL when deliberately enabling LAN access.
   public_base_url: "https://127.0.0.1:7842"
   # Generated on first start when both files are absent; replace with a trusted pair if available.
   tls_certificate_file: "data/tls/overwatch.crt"
@@ -112,7 +112,8 @@ telemetry:
   path: "/metrics"
 authentication:
   # Browser/operator authentication is optional for loopback and mandatory for
-  # any non-loopback bind. Initialize it with `overwatch auth set-password`.
+  # any private/trusted-LAN bind. Wildcard and public binds are rejected.
+  # Initialize it with `overwatch auth set-password`.
   operator_enabled: false
   session_ttl: 12h
   max_sessions: 8
@@ -132,10 +133,9 @@ enrichment:
     # Optional local MaxMind-compatible city database. No IPs leave this host.
     database_path: "data/geoip/dbip-city-lite.mmdb"
     source: "DB-IP Lite"
-  # ASN/OUI/cloud runtime matching uses local files loaded at server startup.
-  # Imports atomically replace these paths and preserve the prior valid file on
-  # failure. The managed PSL file is validated but v1.2 runtime uses x/net's
-  # embedded PSL rather than hot-loading it.
+  # ASN/OUI/cloud/PSL runtime matching uses one atomic local generation. The
+  # server content-checks these paths every 30 seconds; imports preserve the
+  # prior valid file and a failed reload retains the last-known-good generation.
   asn:
     path: "data/enrichment/asn.mmdb"
     source: "operator-imported MaxMind-compatible ASN MMDB"

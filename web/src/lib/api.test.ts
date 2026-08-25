@@ -74,3 +74,27 @@ describe('authenticated request behavior', () => {
     expect(unauthorized).toHaveBeenCalledOnce();
   });
 });
+
+describe('exact retained resource requests', () => {
+  it('uses encoded id routes for flows, alerts, and scans', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () =>
+      Promise.resolve(
+        new Response(JSON.stringify({ id: 'fixture' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await api.flow('flow/retained');
+    await api.alert('alert/retained');
+    await api.scan('scan/retained');
+
+    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual([
+      '/api/v1/flows/flow%2Fretained',
+      '/api/v1/alerts/alert%2Fretained',
+      '/api/v1/scans/scan%2Fretained',
+    ]);
+  });
+});

@@ -61,8 +61,9 @@ though neither contains a packet payload.
 Local flow enrichment can store ASN, organization, matching prefix, cloud
 provider/service/region, dataset/version, confidence, and match basis. OUI
 manufacturer evidence does not replace an operator asset name or prove device
-identity. The managed Public Suffix List file is validated and tracked, while
-v1.2 runtime normalization uses the list embedded in the pinned Go module.
+identity. The managed Public Suffix List file is validated, tracked, and loaded
+locally as part of the server's atomic enrichment generation. The pinned Go
+module remains the local fallback when no managed list is configured.
 
 City/region/country labels and coordinates are derived data and are explicitly
 marked approximate. VPNs, carrier networks, proxies, CDNs, and anycast can make

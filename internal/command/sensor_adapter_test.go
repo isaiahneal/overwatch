@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -88,6 +89,15 @@ func TestReplayAdapterDiscardsOversizedLineAndProcessesNextRecord(t *testing.T) 
 	}
 	if stats.Oversized != 1 || stats.Malformed != 1 || stats.Quarantined != 1 || stats.Normalized != 1 || quarantined != 1 {
 		t.Fatalf("stats=%+v quarantined=%d", stats, quarantined)
+	}
+}
+
+func TestSensorRunRequiresOneSuricataMode(t *testing.T) {
+	cfg := config.Default()
+	var stdout, stderr bytes.Buffer
+	status := runSensor(context.Background(), Environment{Stdout: &stdout, Stderr: &stderr}, cfg, []string{"--suricata", "one.json", "--suricata-follow", "two.json"}, false)
+	if status != ExitUsage || !strings.Contains(stderr.String(), "requires exactly one") {
+		t.Fatalf("status=%d stdout=%q stderr=%q", status, stdout.String(), stderr.String())
 	}
 }
 

@@ -175,38 +175,41 @@ type IdentityAction struct {
 }
 
 type Flow struct {
-	ID                string                  `json:"id"`
-	SensorID          string                  `json:"sensor_id"`
-	Protocol          string                  `json:"protocol"`
-	SourceIP          string                  `json:"source_ip"`
-	SourcePort        uint16                  `json:"source_port"`
-	DestinationIP     string                  `json:"destination_ip"`
-	DestinationPort   uint16                  `json:"destination_port"`
-	PacketsForward    uint64                  `json:"packets_forward"`
-	PacketsReverse    uint64                  `json:"packets_reverse"`
-	BytesForward      uint64                  `json:"bytes_forward"`
-	BytesReverse      uint64                  `json:"bytes_reverse"`
-	FirstSeen         time.Time               `json:"first_seen"`
-	LastSeen          time.Time               `json:"last_seen"`
-	Direction         string                  `json:"direction"`
-	InitiatorIP       string                  `json:"initiator_ip"`
-	InitiatorPort     uint16                  `json:"initiator_port"`
-	ResponderIP       string                  `json:"responder_ip"`
-	ResponderPort     uint16                  `json:"responder_port"`
-	InitiatorPackets  uint64                  `json:"initiator_packets"`
-	ResponderPackets  uint64                  `json:"responder_packets"`
-	InitiatorBytes    uint64                  `json:"initiator_bytes"`
-	ResponderBytes    uint64                  `json:"responder_bytes"`
-	InitiatorInferred bool                    `json:"initiator_inferred"`
-	Initiator         FlowEndpoint            `json:"initiator"`
-	Responder         FlowEndpoint            `json:"responder"`
-	Intelligence      []TrafficClassification `json:"intelligence"`
-	CommunityID       string                  `json:"community_id,omitempty"`
-	Partial           bool                    `json:"partial"`
-	CaptureComplete   bool                    `json:"capture_complete"`
-	FlushReason       string                  `json:"flush_reason,omitempty"`
-	Attributions      []DomainAttribution     `json:"domain_attributions"`
-	Enrichment        FlowEnrichment          `json:"enrichment"`
+	ID                    string                  `json:"id"`
+	SensorID              string                  `json:"sensor_id"`
+	Protocol              string                  `json:"protocol"`
+	SourceIP              string                  `json:"source_ip"`
+	SourcePort            uint16                  `json:"source_port"`
+	DestinationIP         string                  `json:"destination_ip"`
+	DestinationPort       uint16                  `json:"destination_port"`
+	PacketsForward        uint64                  `json:"packets_forward"`
+	PacketsReverse        uint64                  `json:"packets_reverse"`
+	BytesForward          uint64                  `json:"bytes_forward"`
+	BytesReverse          uint64                  `json:"bytes_reverse"`
+	FirstSeen             time.Time               `json:"first_seen"`
+	LastSeen              time.Time               `json:"last_seen"`
+	Direction             string                  `json:"direction"`
+	InitiatorIP           string                  `json:"initiator_ip"`
+	InitiatorPort         uint16                  `json:"initiator_port"`
+	ResponderIP           string                  `json:"responder_ip"`
+	ResponderPort         uint16                  `json:"responder_port"`
+	InitiatorPackets      uint64                  `json:"initiator_packets"`
+	ResponderPackets      uint64                  `json:"responder_packets"`
+	InitiatorBytes        uint64                  `json:"initiator_bytes"`
+	ResponderBytes        uint64                  `json:"responder_bytes"`
+	InitiatorInferred     bool                    `json:"initiator_inferred"`
+	Initiator             FlowEndpoint            `json:"initiator"`
+	Responder             FlowEndpoint            `json:"responder"`
+	Intelligence          []TrafficClassification `json:"intelligence"`
+	CommunityID           string                  `json:"community_id,omitempty"`
+	Partial               bool                    `json:"partial"`
+	CaptureComplete       bool                    `json:"capture_complete"`
+	FlushReason           string                  `json:"flush_reason,omitempty"`
+	Attributions          []DomainAttribution     `json:"domain_attributions"`
+	AttributionStatus     string                  `json:"domain_attribution_status"`
+	AttributionReason     string                  `json:"domain_attribution_reason"`
+	AttributionCandidates int                     `json:"domain_attribution_candidates"`
+	Enrichment            FlowEnrichment          `json:"enrichment"`
 }
 
 type DomainAttribution struct {
@@ -229,6 +232,7 @@ type DomainAttribution struct {
 }
 
 type FlowEnrichment struct {
+	EndpointIP      string  `json:"endpoint_ip,omitempty"`
 	ASN             uint64  `json:"asn,omitempty"`
 	ASNOrganization string  `json:"asn_organization,omitempty"`
 	NetworkPrefix   string  `json:"network_prefix,omitempty"`

@@ -108,7 +108,16 @@ func controlPlaneHTTPClient(cfg config.Config, timeout time.Duration) (*http.Cli
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}
-	return &http.Client{Timeout: timeout, Transport: transport}, nil
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: transport,
+		// Control-plane API endpoints are canonical and never require a
+		// redirect. Returning the 3xx response prevents a password, session
+		// cookie, or mutation body from being replayed to another destination.
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}, nil
 }
 
 func writePrivateFile(path string, data []byte, mode os.FileMode) error {

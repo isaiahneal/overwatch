@@ -1,6 +1,6 @@
 -- name: SearchEntries :many
 WITH parsed_query AS (
-    SELECT to_tsquery('simple', string_agg(quote_literal(lexeme) || ':*', ' & ' ORDER BY lexeme)) AS value
+    SELECT (string_agg(quote_literal(lexeme) || ':*', ' & ' ORDER BY lexeme))::tsquery AS value
     FROM unnest(tsvector_to_array(to_tsvector('simple', sqlc.arg(query)::text))) AS parsed(lexeme)
 )
 SELECT resource_type, resource_id, title, subtitle, route, occurred_at

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -163,12 +164,21 @@ func TestMigrationAndIdempotentVerticalSlice(t *testing.T) {
 	if err != nil || action.TargetAssetID != first.AssetID {
 		t.Fatalf("merge action=%+v err=%v", action, err)
 	}
+	if _, err := store.MergeAssets(ctx, secondResult.AssetID, first.AssetID, "integration-test", "duplicate merge fixture"); !errors.Is(err, storage.ErrConflict) {
+		t.Fatalf("merged-root conflict error=%v", err)
+	}
+	if _, err := store.MergeAssets(ctx, first.AssetID, first.AssetID, "integration-test", "same identity fixture"); !errors.Is(err, storage.ErrInvalidInput) {
+		t.Fatalf("same-identity validation error=%v", err)
+	}
 	merged, err := store.GetAsset(ctx, first.AssetID)
 	if err != nil || len(merged.MACs) != 2 {
 		t.Fatalf("merged evidence=%+v err=%v", merged, err)
 	}
 	if _, err := store.SplitAsset(ctx, secondResult.AssetID, "integration-test", "restore fixture identity"); err != nil {
 		t.Fatalf("split: %v", err)
+	}
+	if _, err := store.SplitAsset(ctx, secondResult.AssetID, "integration-test", "duplicate split fixture"); !errors.Is(err, storage.ErrConflict) {
+		t.Fatalf("unmerged split conflict error=%v", err)
 	}
 
 	retentionNow := observedAt.AddDate(0, 0, 40)

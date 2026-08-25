@@ -30,7 +30,14 @@ func runAPICommand(ctx context.Context, environment Environment, cfg config.Conf
 		return printAPIError(environment, err)
 	}
 	ctx = context.WithValue(ctx, controlPlaneHTTPClientKey{}, client)
-	baseURL := strings.TrimRight(cfg.Server.PublicBaseURL, "/")
+	baseURL, err := normalizedCLIInstance(cfg.Server.PublicBaseURL)
+	if err != nil {
+		return printAPIError(environment, err)
+	}
+	ctx, err = withCLISession(ctx, baseURL)
+	if err != nil {
+		return printAPIError(environment, err)
+	}
 	switch command {
 	case "assets":
 		if len(args) == 1 && args[0] == "list" {
@@ -61,7 +68,7 @@ func runAPICommand(ctx context.Context, environment Environment, cfg config.Conf
 				return usageError(environment, "usage: overwatch assets merge SOURCE_ID TARGET_ID --reason TEXT")
 			}
 			var action contracts.IdentityAction
-			body := map[string]string{"target_id": args[2], "actor": "local-operator", "reason": *reason}
+			body := mergeAssetRequest{TargetID: args[2], Reason: *reason}
 			if err := apiJSON(ctx, http.MethodPost, baseURL+"/api/v1/assets/"+url.PathEscape(args[1])+"/merge", body, &action); err != nil {
 				return printAPIError(environment, err)
 			}
@@ -76,7 +83,7 @@ func runAPICommand(ctx context.Context, environment Environment, cfg config.Conf
 				return usageError(environment, "usage: overwatch assets split SOURCE_ID --reason TEXT")
 			}
 			var action contracts.IdentityAction
-			body := map[string]string{"actor": "local-operator", "reason": *reason}
+			body := auditedReasonRequest{Reason: *reason}
 			if err := apiJSON(ctx, http.MethodPost, baseURL+"/api/v1/assets/"+url.PathEscape(args[1])+"/split", body, &action); err != nil {
 				return printAPIError(environment, err)
 			}
@@ -218,7 +225,7 @@ func runAlertsAPI(ctx context.Context, environment Environment, baseURL string, 
 	}
 	actions := map[string]string{"acknowledge": "acknowledge", "resolve": "resolve", "suppress": "suppress"}
 	if len(args) == 2 && actions[args[0]] != "" {
-		body := map[string]string{"actor": "local-operator", "reason": "Changed from Overwatch CLI"}
+		body := auditedReasonRequest{Reason: "Changed from Overwatch CLI"}
 		var alert contracts.Alert
 		if err := apiJSON(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/alerts/%s/%s", baseURL, url.PathEscape(args[1]), actions[args[0]]), body, &alert); err != nil {
 			return printAPIError(environment, err)
@@ -231,6 +238,15 @@ func runAlertsAPI(ctx context.Context, environment Environment, baseURL string, 
 		return ExitOK
 	}
 	return usageError(environment, "usage: overwatch alerts <list|tail|acknowledge ID|resolve ID|suppress ID>")
+}
+
+type mergeAssetRequest struct {
+	TargetID string `json:"target_id"`
+	Reason   string `json:"reason"`
+}
+
+type auditedReasonRequest struct {
+	Reason string `json:"reason"`
 }
 
 func runScansAPI(ctx context.Context, environment Environment, baseURL string, args []string, jsonOutput bool) int {
@@ -375,9 +391,6 @@ func apiJSON(ctx context.Context, method, endpoint string, requestBody, response
 	if err := applySessionCredential(request); err != nil {
 		return err
 	}
-	if csrf := os.Getenv("OVERWATCH_CSRF_TOKEN"); csrf != "" && method != http.MethodGet && method != http.MethodHead {
-		request.Header.Set("X-CSRF-Token", csrf)
-	}
 	client := httpClientFromContext(ctx)
 	response, err := client.Do(request)
 	if err != nil {
@@ -432,7 +445,10 @@ func printAPIError(environment Environment, err error) int {
 		switch responseError.Status {
 		case http.StatusNotFound:
 			return ExitNotFound
-		case http.StatusUnauthorized, http.StatusForbidden:
+		case http.StatusUnauthorized:
+			fmt.Fprintln(environment.Stderr, "Operator authentication is required or expired; run 'overwatch auth login'.")
+			return ExitUnauthorized
+		case http.StatusForbidden:
 			return ExitUnauthorized
 		}
 	}
@@ -488,21 +504,6 @@ func tailEvents(parent context.Context, environment Environment, baseURL string)
 		return ExitUnavailable
 	}
 	return ExitOK
-}
-
-func applySessionCredential(request *http.Request) error {
-	token := os.Getenv("OVERWATCH_SESSION_TOKEN")
-	if token == "" {
-		return nil
-	}
-	userAgent := strings.TrimSpace(os.Getenv("OVERWATCH_SESSION_USER_AGENT"))
-	if userAgent == "" {
-		return errors.New("OVERWATCH_SESSION_USER_AGENT is required with OVERWATCH_SESSION_TOKEN because operator sessions are client-bound")
-	}
-	// #nosec G124 -- this cookie object is an outbound request credential, not a Set-Cookie response.
-	request.AddCookie(&http.Cookie{Name: "overwatch_session", Value: token})
-	request.Header.Set("User-Agent", userAgent)
-	return nil
 }
 
 func valueOrDash(value string) string {

@@ -128,6 +128,12 @@ adapter failure state and quarantine bounded context; valid later records
 continue. Community ID is a correlation value and never replaces Overwatch's
 primary IDs.
 
+Suricata can remain a one-shot bounded import or run as an explicit follower.
+Follow mode retains partial lines, drains a renamed inode, detects ordinary
+same-inode truncation, and atomically checkpoints only records that crossed the
+durable sensor spool boundary. Rotation recovery is bounded to the active
+directory and one uncompressed sibling generation.
+
 Flow-table pressure uses deterministic least-recently-active eviction. The
 evicted aggregate is emitted with `partial=true`, `capture_complete=false`, and
 `flush_reason=capacity`; capture continues. Idle, active-timeout, shutdown, and
@@ -186,6 +192,14 @@ roles/baselines, investigations, suppressions, scan diffs, and bounded indexed
 search. `000007` adds the single operator credential and opaque session hashes.
 `000008` removes legacy rejected-event bodies, constrains quarantine to a
 diagnostic-only envelope, and refreshes identifier/enrichment search coverage.
+`000009` repairs only verified exact legacy ledger variants and adds missing
+timeline indexes. `000010` adds candidate-selection indexes for targeted
+suppression recomputation. `000011` records mutable flow-enrichment endpoint
+provenance and distinguishes local-OUI vendor values from observed, operator,
+and legacy-unknown values. `000012` persists a singleton monotonic local-dataset
+activation order and stamps mutable flow, local-OUI, and managed-PSL context so
+older processes cannot replace newer derived state after transaction lock
+waits; identical configured digests reuse the current order.
 
 High-volume tables have time/order indexes and explicit configured retention.
 Overwatch does not yet claim production-scale time partitioning; introducing it
@@ -242,11 +256,16 @@ retains confidence, basis, evidence time, alternatives, and whether a
 destination is shared. Public-suffix-aware registrable domains drive novelty
 and suppression matching.
 
-ASN MMDB, OUI CSV, and combined AWS/Azure/GCP/Cloudflare range data are loaded
-locally at startup and matched without per-event network calls. Dataset imports
-are bounded, validated, checksummed, and atomic. Runtime PSL normalization uses
-the version embedded by `x/net/publicsuffix`; the separately managed PSL file
-is validated but not hot-loaded in v1.2. Signer reputation remains future work.
+ASN MMDB, OUI CSV, managed PSL, and combined AWS/Azure/GCP/Cloudflare range data
+are loaded locally and matched without per-event network calls. Dataset imports
+are bounded, validated, checksummed, and atomic. The server copies each
+configured input into one bounded immutable snapshot, hashes and parses those
+same bytes, activates complete enrichment generations atomically, and retains
+the previous generation after a malformed, oversized, or disappeared active
+dataset. A content-bound cursor with fixed row bounds explicitly re-enriches
+retained flow/domain context and proven local-OUI asset vendors;
+occurrence-time detections and legacy unknown vendor provenance are not
+rewritten. Signer reputation remains future work.
 
 ## API and live updates
 

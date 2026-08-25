@@ -11,16 +11,21 @@ import (
 )
 
 type localFlowEnrichment struct {
-	asn             int64
-	asnOrganization string
-	networkPrefix   string
-	cloudProvider   string
-	cloudService    string
-	cloudRegion     string
-	sourceDataset   string
-	datasetVersion  string
-	confidence      float64
-	matchBasis      string
+	activationOrder      int64
+	datasetDigest        string
+	activationCurrent    bool
+	enrichmentEndpointIP string
+	asn                  int64
+	asnOrganization      string
+	networkPrefix        string
+	cloudProvider        string
+	cloudService         string
+	cloudRegion          string
+	sourceDataset        string
+	datasetVersion       string
+	confidence           float64
+	matchBasis           string
+	assetVendorSource    string
 }
 
 func (value localFlowEnrichment) available() bool {
@@ -30,13 +35,18 @@ func (value localFlowEnrichment) available() bool {
 // applyLocalEnrichment adds bounded, locally resolved context before the event
 // enters correlation. It never performs a network request.
 func (s *Store) applyLocalEnrichment(event contracts.Event) (contracts.Event, localFlowEnrichment, error) {
+	s.localEnrichmentMu.RLock()
+	defer s.localEnrichmentMu.RUnlock()
 	metadata := make(map[string]any, len(event.Metadata)+12)
 	for key, value := range event.Metadata {
 		metadata[key] = value
 	}
 	event.Metadata = metadata
 	deriveInfrastructureMetadata(event, metadata)
-	result := localFlowEnrichment{}
+	result := localFlowEnrichment{
+		activationOrder: s.localActivation,
+		datasetDigest:   s.localDatasetDigest,
+	}
 
 	identityEvent, _ := assetIdentityEvent(event)
 	if identityEvent.Source.MAC != "" && s.oui != nil {
@@ -52,14 +62,24 @@ func (s *Store) applyLocalEnrichment(event contracts.Event) (contracts.Event, lo
 			metadata["oui_prefix_bits"] = match.PrefixBits
 			if strings.TrimSpace(metadataString(metadata, "vendor")) == "" {
 				metadata["vendor"] = match.Organization
+				result.assetVendorSource = "local-oui"
 			}
+		} else if strings.TrimSpace(metadataString(metadata, "vendor")) == "" {
+			// A successfully evaluated local OUI dataset is also provenance for
+			// an unavailable match. Keeping that provenance lets a later dataset
+			// add, replace, or clear the vendor without touching observed values.
+			result.assetVendorSource = "local-oui"
 		}
+	}
+	if strings.TrimSpace(metadataString(metadata, "vendor")) != "" && result.assetVendorSource == "" {
+		result.assetVendorSource = "observation"
 	}
 
 	enrichmentEndpoint := remoteEnrichmentEndpoint(event)
 	if enrichmentEndpoint.IP == "" {
 		return event, result, nil
 	}
+	result.enrichmentEndpointIP = enrichmentEndpoint.IP
 	if s.asn != nil {
 		asn, err := s.asn.Resolve(enrichmentEndpoint.IP)
 		if err != nil {
@@ -111,17 +131,32 @@ func (s *Store) applyLocalEnrichment(event contracts.Event) (contracts.Event, lo
 }
 
 func remoteEnrichmentEndpoint(event contracts.Event) contracts.Endpoint {
-	sourceIP, destinationIP := net.ParseIP(event.Source.IP), net.ParseIP(event.Destination.IP)
-	sourceLocal := sourceIP != nil && isHostLocal(sourceIP)
-	destinationLocal := destinationIP != nil && isHostLocal(destinationIP)
-	switch {
-	case sourceLocal && !destinationLocal:
-		return event.Destination
-	case destinationLocal && !sourceLocal:
-		return event.Source
-	default:
-		return event.Destination
+	if !networkRolesReliable(event) {
+		return contracts.Endpoint{}
 	}
+	initiator, responder, _ := networkRoles(event)
+	var candidate contracts.Endpoint
+	switch strings.ToLower(strings.TrimSpace(event.Direction)) {
+	case "outbound":
+		candidate = responder
+	case "inbound":
+		candidate = initiator
+	default:
+		initiatorIP, responderIP := net.ParseIP(initiator.IP), net.ParseIP(responder.IP)
+		if initiatorIP == nil || responderIP == nil || isHostLocal(initiatorIP) == isHostLocal(responderIP) {
+			return contracts.Endpoint{}
+		}
+		if isHostLocal(initiatorIP) {
+			candidate = responder
+		} else {
+			candidate = initiator
+		}
+	}
+	address := net.ParseIP(candidate.IP)
+	if address == nil || !address.IsGlobalUnicast() || isHostLocal(address) {
+		return contracts.Endpoint{}
+	}
+	return candidate
 }
 
 func deriveInfrastructureMetadata(event contracts.Event, metadata map[string]any) {
@@ -140,26 +175,41 @@ func deriveInfrastructureMetadata(event contracts.Event, metadata map[string]any
 	}
 }
 
-func persistLocalFlowEnrichment(ctx context.Context, tx pgx.Tx, flowID string, value localFlowEnrichment) error {
-	if flowID == "" || !value.available() {
-		return nil
+func lockLocalEnrichmentActivation(ctx context.Context, tx pgx.Tx, activation int64, digest string) (bool, error) {
+	var currentActivation int64
+	var currentDigest string
+	if err := tx.QueryRow(ctx, `SELECT activation_order,dataset_digest
+		FROM local_enrichment_activation_state WHERE singleton FOR SHARE`).Scan(&currentActivation, &currentDigest); err != nil {
+		return false, fmt.Errorf("lock local enrichment activation order: %w", err)
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO flow_enrichments(flow_id,asn,asn_organization,network_prefix,cloud_provider,cloud_service,cloud_region,source_dataset,dataset_version,confidence,match_basis,enriched_at)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now())
+	return currentActivation == activation && currentDigest == digest, nil
+}
+
+func persistLocalFlowEnrichment(ctx context.Context, tx pgx.Tx, flowID string, value localFlowEnrichment) (bool, error) {
+	if flowID == "" || value.enrichmentEndpointIP == "" {
+		return true, nil
+	}
+	command, err := tx.Exec(ctx, `INSERT INTO flow_enrichments(flow_id,asn,asn_organization,network_prefix,cloud_provider,cloud_service,cloud_region,source_dataset,dataset_version,confidence,match_basis,enrichment_endpoint_ip,local_enrichment_activation,enriched_at)
+		SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now()
+		FROM local_enrichment_activation_state
+		WHERE singleton AND activation_order=$13 AND dataset_digest=$14
 		ON CONFLICT(flow_id) DO UPDATE SET
-			asn=COALESCE(EXCLUDED.asn,flow_enrichments.asn),
-			asn_organization=CASE WHEN EXCLUDED.asn_organization<>'' THEN EXCLUDED.asn_organization ELSE flow_enrichments.asn_organization END,
-			network_prefix=COALESCE(EXCLUDED.network_prefix,flow_enrichments.network_prefix),
-			cloud_provider=CASE WHEN EXCLUDED.cloud_provider<>'' THEN EXCLUDED.cloud_provider ELSE flow_enrichments.cloud_provider END,
-			cloud_service=CASE WHEN EXCLUDED.cloud_service<>'' THEN EXCLUDED.cloud_service ELSE flow_enrichments.cloud_service END,
-			cloud_region=CASE WHEN EXCLUDED.cloud_region<>'' THEN EXCLUDED.cloud_region ELSE flow_enrichments.cloud_region END,
+			asn=EXCLUDED.asn,
+			asn_organization=EXCLUDED.asn_organization,
+			network_prefix=EXCLUDED.network_prefix,
+			cloud_provider=EXCLUDED.cloud_provider,
+			cloud_service=EXCLUDED.cloud_service,
+			cloud_region=EXCLUDED.cloud_region,
 			source_dataset=EXCLUDED.source_dataset,dataset_version=EXCLUDED.dataset_version,
-			confidence=GREATEST(flow_enrichments.confidence,EXCLUDED.confidence),match_basis=EXCLUDED.match_basis,enriched_at=now()`,
-		flowID, nullablePositiveInt64(value.asn), value.asnOrganization, nullString(value.networkPrefix), value.cloudProvider, value.cloudService, value.cloudRegion, value.sourceDataset, value.datasetVersion, value.confidence, value.matchBasis)
+			confidence=EXCLUDED.confidence,match_basis=EXCLUDED.match_basis,
+			enrichment_endpoint_ip=EXCLUDED.enrichment_endpoint_ip,
+			local_enrichment_activation=EXCLUDED.local_enrichment_activation,enriched_at=now()
+		WHERE flow_enrichments.local_enrichment_activation<=EXCLUDED.local_enrichment_activation`,
+		flowID, nullablePositiveInt64(value.asn), value.asnOrganization, nullString(value.networkPrefix), value.cloudProvider, value.cloudService, value.cloudRegion, value.sourceDataset, value.datasetVersion, value.confidence, value.matchBasis, nullString(value.enrichmentEndpointIP), value.activationOrder, value.datasetDigest)
 	if err != nil {
-		return fmt.Errorf("persist local flow enrichment: %w", err)
+		return false, fmt.Errorf("persist local flow enrichment: %w", err)
 	}
-	return nil
+	return command.RowsAffected() > 0, nil
 }
 
 func joinBounded(left, right, separator string, maximum int) string {

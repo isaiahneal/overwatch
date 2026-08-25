@@ -38,11 +38,9 @@ type ASNResolver struct {
 // empty path is a supported unavailable state so runtime lookup never falls
 // back to a hosted service.
 func OpenASNResolver(path, source string) (*ASNResolver, error) {
-	resolver := &ASNResolver{source: strings.TrimSpace(source)}
-	if resolver.source == "" {
-		resolver.source = "Local ASN database"
-	} else if len(resolver.source) > 512 {
-		return nil, errors.New("ASN source exceeds 512 bytes")
+	resolver, err := newASNResolver(source)
+	if err != nil {
+		return nil, err
 	}
 	if strings.TrimSpace(path) == "" {
 		return resolver, nil
@@ -54,6 +52,40 @@ func OpenASNResolver(path, source string) (*ASNResolver, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open ASN database: %w", err)
 	}
+	resolver.configureReader(reader)
+	return resolver, nil
+}
+
+// OpenASNResolverBytes parses the same immutable bytes that the caller hashed.
+// maxminddb.Reader retains the slice until Close, so a later path replacement
+// cannot change the active resolver or its content-bound generation digest.
+func OpenASNResolverBytes(raw []byte, source string) (*ASNResolver, error) {
+	resolver, err := newASNResolver(source)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return resolver, nil
+	}
+	reader, err := maxminddb.OpenBytes(raw)
+	if err != nil {
+		return nil, fmt.Errorf("open ASN database snapshot: %w", err)
+	}
+	resolver.configureReader(reader)
+	return resolver, nil
+}
+
+func newASNResolver(source string) (*ASNResolver, error) {
+	resolver := &ASNResolver{source: strings.TrimSpace(source)}
+	if resolver.source == "" {
+		resolver.source = "Local ASN database"
+	} else if len(resolver.source) > 512 {
+		return nil, errors.New("ASN source exceeds 512 bytes")
+	}
+	return resolver, nil
+}
+
+func (resolver *ASNResolver) configureReader(reader *maxminddb.Reader) {
 	resolver.reader = reader
 	resolver.version = strings.TrimSpace(reader.Metadata.DatabaseType)
 	if reader.Metadata.BuildEpoch != 0 {
@@ -72,7 +104,6 @@ func OpenASNResolver(path, source string) (*ASNResolver, error) {
 		}
 		return result.Prefix().Masked(), nil
 	}
-	return resolver, nil
 }
 
 func (resolver *ASNResolver) Close() error {
