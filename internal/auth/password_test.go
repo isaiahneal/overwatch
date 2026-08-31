@@ -29,8 +29,16 @@ func TestPasswordHashAndVerification(t *testing.T) {
 }
 
 func TestPasswordBounds(t *testing.T) {
-	if _, err := HashPassword([]byte("short")); err == nil {
-		t.Fatal("short password accepted")
+	minimum := []byte("123456")
+	hash, err := HashPassword(minimum)
+	if err != nil {
+		t.Fatalf("six-byte password rejected: %v", err)
+	}
+	if !VerifyPassword(hash, minimum) {
+		t.Fatal("six-byte password did not verify")
+	}
+	if _, err := HashPassword([]byte("12345")); err == nil {
+		t.Fatal("five-byte password accepted")
 	}
 	if _, err := HashPassword(make([]byte, maximumPassword+1)); err == nil {
 		t.Fatal("oversized password accepted")

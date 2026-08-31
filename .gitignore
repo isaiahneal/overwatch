@@ -5,6 +5,7 @@
 bin/
 coverage/
 output/playwright/
+/overwatch-foundry-export/
 dist/
 web/dist/
 web/node_modules/

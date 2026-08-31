@@ -4,6 +4,15 @@ All notable changes to Overwatch are documented here.
 
 ## Unreleased
 
+- Added an isolated, local-only experimental Foundry Lab exporter with bounded
+  REST collection, deterministic HMAC pseudonyms, explicit completeness
+  semantics, owner-only bundle output, generated schemas, checksums, and
+  fail-closed validation; it contains no Foundry client, credential, upload,
+  synchronization, or writeback path.
+- Temporarily allow operator credentials from 6 through 1,024 bytes for local
+  and trusted-LAN development while preserving Argon2id hashing, login
+  throttling, TLS, CSRF protection, and session revocation on rotation.
+
 ## 1.3.1 — Resilient Local Runtime — 2026-08-25
 
 - Decoupled the installed macOS control plane from Docker Desktop by documenting

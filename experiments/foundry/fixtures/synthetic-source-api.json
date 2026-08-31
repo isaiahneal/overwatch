@@ -1,0 +1,1234 @@
+{
+  "fixture_schema_version": "1.0.0",
+  "name": "overwatch-foundry-lab-synthetic-source-api",
+  "synthetic": true,
+  "notice": "Every identity, address, event, and relationship in this file is invented for deterministic tests. This file contains no real home-network telemetry.",
+  "export_window": {
+    "from": "2026-08-23T00:00:00Z",
+    "to": "2026-08-30T00:00:00Z"
+  },
+  "canaries_that_must_not_appear_in_generated_bundle": [
+    "192.168.1.42",
+    "aa:bb:cc:dd:ee:ff",
+    "living-room-appletv",
+    "api.example-sensitive.test",
+    "secret-session-token",
+    "operator@example.test",
+    "/private/path/example"
+  ],
+  "expected_semantics": {
+    "cursor_backed_collections": {
+      "assets": 2,
+      "flows": 2,
+      "investigations": 2,
+      "investigation-partial-evidence/evidence": 2
+    },
+    "unpaged_bounded_collections": [
+      "sensors",
+      "alerts",
+      "scans"
+    ],
+    "supported_object_source_ids": {
+      "sensors": [
+        "sensor-gateway-a",
+        "sensor-host-b"
+      ],
+      "assets": [
+        "asset-stable-tv",
+        "asset-low-confidence",
+        "asset-secondary-workstation"
+      ],
+      "flows": [
+        "flow-tls-exact",
+        "flow-dns-ttl",
+        "flow-ambiguous-capacity",
+        "flow-local-complete"
+      ],
+      "alerts": [
+        "alert-ip-conflict",
+        "alert-new-service",
+        "alert-flow-context",
+        "alert-service-disappeared"
+      ],
+      "investigations": [
+        "investigation-partial-evidence",
+        "investigation-suppressed"
+      ],
+      "investigation_evidence": [
+        "evidence-partial-flow",
+        "evidence-alert-reference",
+        "evidence-shared-community",
+        "evidence-suppression",
+        "evidence-ip-conflict"
+      ],
+      "scans": [
+        "scan-complete",
+        "scan-cancelled"
+      ],
+      "selected_domain_attributions": [
+        "attribution-tls-exact",
+        "attribution-dns-ttl"
+      ]
+    },
+    "shared_correlation": {
+      "raw_community_id": "1:synthetic-shared-community-id",
+      "flows": [
+        "flow-tls-exact",
+        "flow-dns-ttl"
+      ],
+      "allowed_conclusion": "The two flows have the same pseudonymized Community ID token.",
+      "forbidden_conclusions": [
+        "same human actor",
+        "same process",
+        "malicious control",
+        "shared alert",
+        "shared investigation"
+      ]
+    },
+    "ambiguous_attribution": {
+      "flow": "flow-ambiguous-capacity",
+      "candidate_ids": [
+        "attribution-ambiguous-a",
+        "attribution-ambiguous-b"
+      ],
+      "expected_exported_domain_count": 0,
+      "expected_exported_link_count": 0
+    },
+    "unsupported_first_class_objects": [
+      "Service",
+      "Detection"
+    ],
+    "unsupported_links": [
+      "NetworkFlow-Alert",
+      "Investigation-Alert",
+      "Scan-Asset"
+    ]
+  },
+  "responses": [
+    {
+      "method": "GET",
+      "path": "/api/v1/version",
+      "status": 200,
+      "content_type": "application/json",
+      "body": {
+        "product": "Overwatch",
+        "version": "synthetic-fixture-v1",
+        "go_version": "go-synthetic",
+        "os": "synthetic",
+        "arch": "synthetic"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/openapi.yaml",
+      "status": 200,
+      "content_type": "application/yaml",
+      "body_text": "openapi: 3.1.0\ninfo:\n  title: Overwatch Synthetic Fixture API\n  version: synthetic-fixture-v1\n"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/sensors",
+      "status": 200,
+      "content_type": "application/json",
+      "body": {
+        "items": [
+          {
+            "id": "sensor-gateway-a",
+            "name": "synthetic-gateway-sensor",
+            "version": "synthetic-sensor-1.0",
+            "host": "living-room-appletv",
+            "capture_state": "degraded",
+            "last_heartbeat": "2026-08-29T23:59:50Z",
+            "packet_rate": 125.5,
+            "packet_drops": 17,
+            "spool_bytes": 4096,
+            "clock_drift_ms": 4,
+            "host_monitor_state": "enabled",
+            "last_host_scan": "2026-08-29T23:50:00Z",
+            "host_processes_inspected": 42,
+            "host_files_inspected": 16,
+            "host_memory_regions_inspected": 8,
+            "host_coverage": [
+              "synthetic-process-metadata",
+              "/private/path/example"
+            ],
+            "coverage_mode": "gateway",
+            "capabilities": [
+              "live-packet-capture",
+              "dns-observation",
+              "tls-sni",
+              "host-inspection"
+            ],
+            "expected_visibility": [
+              "synthetic traversing metadata"
+            ],
+            "blind_spots": [
+              "synthetic non-traversing traffic"
+            ],
+            "flow_table_entries": 2048,
+            "flow_table_capacity": 2048,
+            "flow_table_utilization": 1.0,
+            "capacity_flow_flushes": 3,
+            "decode_failures": 2,
+            "event_queue_entries": 4,
+            "event_queue_capacity": 128,
+            "event_queue_utilization": 0.03125,
+            "spool_capacity_bytes": 67108864,
+            "spool_utilization": 0.00006103515625,
+            "spool_rejected_events": 0,
+            "last_successful_delivery": "2026-08-29T23:59:45Z",
+            "capture_to_ingestion_lag_ms": 5000
+          },
+          {
+            "id": "sensor-host-b",
+            "name": "synthetic-host-sensor",
+            "version": "synthetic-sensor-1.0",
+            "host": "synthetic-workstation-host",
+            "capture_state": "running",
+            "last_heartbeat": "2026-08-29T23:59:58Z",
+            "packet_rate": 48.25,
+            "packet_drops": 0,
+            "spool_bytes": 0,
+            "clock_drift_ms": -2,
+            "host_monitor_state": "disabled",
+            "host_processes_inspected": 0,
+            "host_files_inspected": 0,
+            "host_memory_regions_inspected": 0,
+            "host_coverage": [],
+            "coverage_mode": "host-local",
+            "capabilities": [
+              "live-packet-capture",
+              "dns-observation"
+            ],
+            "expected_visibility": [
+              "synthetic host traffic"
+            ],
+            "blind_spots": [
+              "synthetic other-device traffic"
+            ],
+            "flow_table_entries": 24,
+            "flow_table_capacity": 2048,
+            "flow_table_utilization": 0.01171875,
+            "capacity_flow_flushes": 0,
+            "decode_failures": 0,
+            "event_queue_entries": 0,
+            "event_queue_capacity": 128,
+            "event_queue_utilization": 0.0,
+            "spool_capacity_bytes": 67108864,
+            "spool_utilization": 0.0,
+            "spool_rejected_events": 0,
+            "last_successful_delivery": "2026-08-29T23:59:57Z",
+            "capture_to_ingestion_lag_ms": 1000
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/assets?limit=200",
+      "status": 200,
+      "content_type": "application/json",
+      "body": {
+        "items": [
+          {
+            "id": "asset-stable-tv",
+            "display_name": "living-room-appletv",
+            "user_label": "operator@example.test",
+            "device_type": "television",
+            "role": "television",
+            "this_device": false,
+            "vendor": "Synthetic Vendor A",
+            "identity_confidence": 0.97,
+            "confidence_reason": "Synthetic stable MAC, hostname, and repeated address observations.",
+            "identity_evidence": [
+              {
+                "id": "asset-evidence-stable-1",
+                "source": "synthetic-dhcp",
+                "summary": "living-room-appletv claimed 192.168.1.42 with aa:bb:cc:dd:ee:ff.",
+                "confidence": 0.97
+              }
+            ],
+            "first_seen": "2026-08-23T01:00:00Z",
+            "last_seen": "2026-08-29T23:40:00Z",
+            "macs": [
+              "aa:bb:cc:dd:ee:ff"
+            ],
+            "ips": [
+              "192.168.1.42"
+            ],
+            "hostnames": [
+              "living-room-appletv"
+            ],
+            "services": [
+              {
+                "port": 7000,
+                "protocol": "tcp",
+                "name": "synthetic-airplay",
+                "product": "Sensitive Synthetic Product Banner",
+                "version": "99.0-secret",
+                "extra_info": "/private/path/example",
+                "confidence": 90
+              }
+            ],
+            "tags": [
+              "synthetic-only",
+              "private-lab"
+            ]
+          },
+          {
+            "id": "asset-secondary-workstation",
+            "display_name": "synthetic-workstation",
+            "device_type": "workstation",
+            "role": "workstation",
+            "this_device": true,
+            "vendor": "Synthetic Vendor B",
+            "identity_confidence": 0.89,
+            "confidence_reason": "Synthetic repeated host-local observations.",
+            "identity_evidence": [],
+            "first_seen": "2026-08-23T02:00:00Z",
+            "last_seen": "2026-08-29T23:50:00Z",
+            "macs": [
+              "02:00:00:00:00:02"
+            ],
+            "ips": [
+              "192.168.1.99"
+            ],
+            "hostnames": [
+              "synthetic-workstation"
+            ],
+            "services": [
+              {
+                "port": 8443,
+                "protocol": "tcp",
+                "name": "synthetic-new-service",
+                "confidence": 82
+              }
+            ],
+            "tags": [
+              "synthetic-only"
+            ]
+          }
+        ],
+        "next_cursor": "YXNzZXRzLXBhZ2UtMg"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/assets?cursor=YXNzZXRzLXBhZ2UtMg&limit=200",
+      "status": 200,
+      "content_type": "application/json",
+      "body": {
+        "items": [
+          {
+            "id": "asset-low-confidence",
+            "display_name": "synthetic-unresolved-device",
+            "device_type": "unknown",
+            "role": "unknown",
+            "this_device": false,
+            "identity_confidence": 0.28,
+            "confidence_reason": "Synthetic IP conflict prevents stable identity resolution.",
+            "identity_evidence": [
+              {
+                "id": "asset-evidence-conflict-1",
+                "source": "synthetic-arp",
+                "summary": "192.168.1.42 was also observed with 02:00:00:00:00:03.",
+                "confidence": 0.28
+              }
+            ],
+            "first_seen": "2026-08-27T10:00:00Z",
+            "last_seen": "2026-08-29T22:30:00Z",
+            "macs": [
+              "02:00:00:00:00:03"
+            ],
+            "ips": [
+              "192.168.1.42"
+            ],
+            "hostnames": [
+              "synthetic-unresolved-device"
+            ],
+            "services": [],
+            "tags": [
+              "synthetic-only",
+              "identity-conflict"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/flows?limit=200",
+      "status": 200,
+      "content_type": "application/json",
+      "body": {
+        "items": [
+          {
+            "id": "flow-tls-exact",
+            "sensor_id": "sensor-gateway-a",
+            "protocol": "tcp",
+            "source_ip": "192.168.1.42",
+            "source_port": 51000,
+            "destination_ip": "198.51.100.10",
+            "destination_port": 443,
+            "packets_forward": 14,
+            "packets_reverse": 12,
+            "bytes_forward": 1400,
+            "bytes_reverse": 6400,
+            "first_seen": "2026-08-28T10:00:00Z",
+            "last_seen": "2026-08-28T10:01:00Z",
+            "direction": "outbound",
+            "initiator_ip": "192.168.1.42",
+            "initiator_port": 51000,
+            "responder_ip": "198.51.100.10",
+            "responder_port": 443,
+            "initiator_packets": 14,
+            "responder_packets": 12,
+            "initiator_bytes": 1400,
+            "responder_bytes": 6400,
+            "initiator_inferred": false,
+            "initiator": {
+              "ip": "192.168.1.42",
+              "port": 51000,
+              "asset_id": "asset-stable-tv",
+              "name": "living-room-appletv",
+              "device_type": "television",
+              "this_device": false,
+              "vendor": "Synthetic Vendor A",
+              "domains": [],
+              "local": true,
+              "geo": {
+                "scope": "local",
+                "approximate": false,
+                "database_available": true,
+                "country_watched": false
+              }
+            },
+            "responder": {
+              "ip": "198.51.100.10",
+              "port": 443,
+              "name": "api.example-sensitive.test",
+              "device_type": "external",
+              "this_device": false,
+              "domains": [
+                "api.example-sensitive.test"
+              ],
+              "local": false,
+              "geo": {
+                "scope": "external",
+                "country": "Synthetic United States",
+                "country_code": "US",
+                "continent_code": "NA",
+                "approximate": true,
+                "source": "synthetic-geoip",
+                "database_available": true,
+                "country_watched": false
+              }
+            },
+            "intelligence": [
+              {
+                "category": "messaging",
+                "service": "synthetic-api-classification",
+                "provider": "Synthetic Cloud A",
+                "domain": "api.example-sensitive.test",
+                "confidence": 0.91,
+                "basis": "synthetic exact TLS evidence"
+              }
+            ],
+            "community_id": "1:synthetic-shared-community-id",
+            "partial": false,
+            "capture_complete": true,
+            "flush_reason": "idle-timeout",
+            "domain_attributions": [
+              {
+                "id": "attribution-tls-exact",
+                "domain": "api.example-sensitive.test",
+                "normalized_domain": "api.example-sensitive.test",
+                "public_suffix": "test",
+                "registrable_domain": "example-sensitive.test",
+                "subdomain": "api",
+                "resolved_ip": "198.51.100.10",
+                "flow_time": "2026-08-28T10:00:00Z",
+                "source": "tls",
+                "confidence": 1.0,
+                "basis": "exact TLS server name",
+                "selected": true,
+                "shared_destination": false
+              }
+            ],
+            "domain_attribution_status": "exact",
+            "domain_attribution_reason": "Synthetic exact TLS server name matched the responder.",
+            "domain_attribution_candidates": 1,
+            "enrichment": {
+              "endpoint_ip": "198.51.100.10",
+              "asn": 64500,
+              "asn_organization": "Synthetic ASN A",
+              "network_prefix": "198.51.100.0/24",
+              "cloud_provider": "Synthetic Cloud A",
+              "cloud_service": "Synthetic Edge",
+              "cloud_region": "synthetic-us-1",
+              "source_dataset": "synthetic-cloud-ranges",
+              "dataset_version": "fixture-v1",
+              "confidence": 0.9,
+              "match_basis": "synthetic exact prefix"
+            }
+          },
+          {
+            "id": "flow-dns-ttl",
+            "sensor_id": "sensor-host-b",
+            "protocol": "tcp",
+            "source_ip": "192.168.1.99",
+            "source_port": 52000,
+            "destination_ip": "203.0.113.55",
+            "destination_port": 5223,
+            "packets_forward": 20,
+            "packets_reverse": 18,
+            "bytes_forward": 2500,
+            "bytes_reverse": 7300,
+            "first_seen": "2026-08-28T11:00:00Z",
+            "last_seen": "2026-08-28T11:02:00Z",
+            "direction": "outbound",
+            "initiator_ip": "192.168.1.99",
+            "initiator_port": 52000,
+            "responder_ip": "203.0.113.55",
+            "responder_port": 5223,
+            "initiator_packets": 20,
+            "responder_packets": 18,
+            "initiator_bytes": 2500,
+            "responder_bytes": 7300,
+            "initiator_inferred": false,
+            "initiator": {
+              "ip": "192.168.1.99",
+              "port": 52000,
+              "asset_id": "asset-secondary-workstation",
+              "name": "synthetic-workstation",
+              "device_type": "workstation",
+              "this_device": true,
+              "vendor": "Synthetic Vendor B",
+              "domains": [],
+              "local": true,
+              "geo": {
+                "scope": "local",
+                "approximate": false,
+                "database_available": true,
+                "country_watched": false
+              }
+            },
+            "responder": {
+              "ip": "203.0.113.55",
+              "port": 5223,
+              "name": "push.synthetic-example.test",
+              "device_type": "external",
+              "this_device": false,
+              "domains": [
+                "push.synthetic-example.test"
+              ],
+              "local": false,
+              "geo": {
+                "scope": "external",
+                "country": "Synthetic Germany",
+                "country_code": "DE",
+                "continent_code": "EU",
+                "approximate": true,
+                "source": "synthetic-geoip",
+                "database_available": true,
+                "country_watched": false
+              }
+            },
+            "intelligence": [
+              {
+                "category": "messaging",
+                "service": "synthetic-push-classification",
+                "provider": "Synthetic Cloud B",
+                "domain": "push.synthetic-example.test",
+                "confidence": 0.78,
+                "basis": "synthetic DNS and port evidence"
+              }
+            ],
+            "community_id": "1:synthetic-shared-community-id",
+            "partial": false,
+            "capture_complete": true,
+            "flush_reason": "active-timeout",
+            "domain_attributions": [
+              {
+                "id": "attribution-dns-ttl",
+                "domain": "push.synthetic-example.test",
+                "normalized_domain": "push.synthetic-example.test",
+                "public_suffix": "test",
+                "registrable_domain": "synthetic-example.test",
+                "subdomain": "push",
+                "resolved_ip": "203.0.113.55",
+                "client_ip": "192.168.1.99",
+                "resolution_time": "2026-08-28T10:59:30Z",
+                "expires_at": "2026-08-28T11:04:30Z",
+                "flow_time": "2026-08-28T11:00:00Z",
+                "source": "client-scoped-dns",
+                "confidence": 0.82,
+                "basis": "client-scoped DNS answer inside TTL",
+                "selected": true,
+                "shared_destination": false
+              }
+            ],
+            "domain_attribution_status": "inferred",
+            "domain_attribution_reason": "Synthetic client-scoped DNS answer remained inside TTL.",
+            "domain_attribution_candidates": 1,
+            "enrichment": {
+              "endpoint_ip": "203.0.113.55",
+              "asn": 64501,
+              "asn_organization": "Synthetic ASN B",
+              "network_prefix": "203.0.113.0/24",
+              "cloud_provider": "Synthetic Cloud B",
+              "cloud_service": "Synthetic Push",
+              "cloud_region": "synthetic-de-1",
+              "source_dataset": "synthetic-cloud-ranges",
+              "dataset_version": "fixture-v1",
+              "confidence": 0.84,
+              "match_basis": "synthetic exact prefix"
+            }
+          }
+        ],
+        "next_cursor": "Zmxvd3MtcGFnZS0y"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/flows?cursor=Zmxvd3MtcGFnZS0y&limit=200",
+      "status": 200,
+      "content_type": "application/json",
+      "body": {
+        "items": [
+          {
+            "id": "flow-ambiguous-capacity",
+            "sensor_id": "sensor-gateway-a",
+            "protocol": "udp",
+            "source_ip": "192.168.1.42",
+            "source_port": 53000,
+            "destination_ip": "192.0.2.80",
+            "destination_port": 443,
+            "packets_forward": 3,
+            "packets_reverse": 1,
+            "bytes_forward": 420,
+            "bytes_reverse": 180,
+            "first_seen": "2026-08-28T12:00:00Z",
+            "last_seen": "2026-08-28T12:00:05Z",
+            "direction": "outbound",
+            "initiator_ip": "192.168.1.42",
+            "initiator_port": 53000,
+            "responder_ip": "192.0.2.80",
+            "responder_port": 443,
+            "initiator_packets": 3,
+            "responder_packets": 1,
+            "initiator_bytes": 420,
+            "responder_bytes": 180,
+            "initiator_inferred": true,
+            "initiator": {
+              "ip": "192.168.1.42",
+              "port": 53000,
+              "asset_id": "asset-low-confidence",
+              "name": "synthetic-unresolved-device",
+              "device_type": "unknown",
+              "this_device": false,
+              "domains": [],
+              "local": true,
+              "geo": {
+                "scope": "local",
+                "approximate": false,
+                "database_available": true,
+                "country_watched": false
+              }
+            },
+            "responder": {
+              "ip": "192.0.2.80",
+              "port": 443,
+              "name": "synthetic-shared-endpoint",
+              "device_type": "external",
+              "this_device": false,
+              "domains": [
+                "candidate-a.synthetic-example.test",
+                "candidate-b.synthetic-example.test"
+              ],
+              "local": false,
+              "geo": {
+                "scope": "external",
+                "country": "Synthetic Japan",
+                "country_code": "JP",
+                "continent_code": "AS",
+                "approximate": true,
+                "source": "synthetic-geoip",
+                "database_available": true,
+                "country_watched": false
+              }
+            },
+            "intelligence": [],
+            "community_id": "1:synthetic-capacity-community-id",
+            "partial": true,
+            "capture_complete": false,
+            "flush_reason": "capacity",
+            "domain_attributions": [
+              {
+                "id": "attribution-ambiguous-a",
+                "domain": "candidate-a.synthetic-example.test",
+                "normalized_domain": "candidate-a.synthetic-example.test",
+                "public_suffix": "test",
+                "registrable_domain": "synthetic-example.test",
+                "subdomain": "candidate-a",
+                "resolved_ip": "192.0.2.80",
+                "client_ip": "192.168.1.42",
+                "resolution_time": "2026-08-28T11:59:30Z",
+                "expires_at": "2026-08-28T12:04:30Z",
+                "flow_time": "2026-08-28T12:00:00Z",
+                "source": "client-scoped-dns",
+                "confidence": 0.51,
+                "basis": "synthetic shared destination candidate",
+                "selected": false,
+                "shared_destination": true
+              },
+              {
+                "id": "attribution-ambiguous-b",
+                "domain": "candidate-b.synthetic-example.test",
+                "normalized_domain": "candidate-b.synthetic-example.test",
+                "public_suffix": "test",
+                "registrable_domain": "synthetic-example.test",
+                "subdomain": "candidate-b",
+                "resolved_ip": "192.0.2.80",
+                "client_ip": "192.168.1.42",
+                "resolution_time": "2026-08-28T11:59:35Z",
+                "expires_at": "2026-08-28T12:04:35Z",
+                "flow_time": "2026-08-28T12:00:00Z",
+                "source": "client-scoped-dns",
+                "confidence": 0.49,
+                "basis": "synthetic shared destination candidate",
+                "selected": false,
+                "shared_destination": true
+              }
+            ],
+            "domain_attribution_status": "ambiguous",
+            "domain_attribution_reason": "Two synthetic client-scoped DNS candidates are equally plausible.",
+            "domain_attribution_candidates": 2,
+            "enrichment": {
+              "endpoint_ip": "192.0.2.80",
+              "asn": 64502,
+              "asn_organization": "Synthetic ASN C",
+              "network_prefix": "192.0.2.0/24",
+              "cloud_provider": "Synthetic Shared Cloud",
+              "source_dataset": "synthetic-cloud-ranges",
+              "dataset_version": "fixture-v1",
+              "confidence": 0.75,
+              "match_basis": "synthetic prefix"
+            }
+          },
+          {
+            "id": "flow-local-complete",
+            "sensor_id": "sensor-gateway-a",
+            "protocol": "tcp",
+            "source_ip": "192.168.1.42",
+            "source_port": 55000,
+            "destination_ip": "192.168.1.99",
+            "destination_port": 8443,
+            "packets_forward": 8,
+            "packets_reverse": 9,
+            "bytes_forward": 900,
+            "bytes_reverse": 1200,
+            "first_seen": "2026-08-28T13:00:00Z",
+            "last_seen": "2026-08-28T13:00:30Z",
+            "direction": "local",
+            "initiator_ip": "192.168.1.42",
+            "initiator_port": 55000,
+            "responder_ip": "192.168.1.99",
+            "responder_port": 8443,
+            "initiator_packets": 8,
+            "responder_packets": 9,
+            "initiator_bytes": 900,
+            "responder_bytes": 1200,
+            "initiator_inferred": false,
+            "initiator": {
+              "ip": "192.168.1.42",
+              "port": 55000,
+              "asset_id": "asset-stable-tv",
+              "name": "living-room-appletv",
+              "device_type": "television",
+              "this_device": false,
+              "domains": [],
+              "local": true,
+              "geo": {
+                "scope": "local",
+                "approximate": false,
+                "database_available": true,
+                "country_watched": false
+              }
+            },
+            "responder": {
+              "ip": "192.168.1.99",
+              "port": 8443,
+              "asset_id": "asset-secondary-workstation",
+              "name": "synthetic-workstation",
+              "device_type": "workstation",
+              "this_device": true,
+              "domains": [],
+              "local": true,
+              "geo": {
+                "scope": "local",
+                "approximate": false,
+                "database_available": true,
+                "country_watched": false
+              }
+            },
+            "intelligence": [],
+            "community_id": "1:synthetic-local-community-id",
+            "partial": false,
+            "capture_complete": true,
+            "flush_reason": "idle-timeout",
+            "domain_attributions": [],
+            "domain_attribution_status": "unavailable",
+            "domain_attribution_reason": "No synthetic external domain evidence.",
+            "domain_attribution_candidates": 0,
+            "enrichment": {}
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/alerts?limit=200",
+      "status": 200,
+      "content_type": "application/json",
+      "body": {
+        "items": [
+          {
+            "id": "alert-ip-conflict",
+            "rule_id": "identity.ip_conflict",
+            "title": "Synthetic IP identity conflict",
+            "severity": "high",
+            "confidence": 0.96,
+            "status": "open",
+            "asset_id": "asset-low-confidence",
+            "why": "192.168.1.42 appeared with aa:bb:cc:dd:ee:ff and another synthetic MAC.",
+            "recommendation": "Ask operator@example.test to inspect living-room-appletv.",
+            "evidence": [
+              {
+                "id": "alert-evidence-ip-conflict",
+                "source": "synthetic-arp",
+                "summary": "Synthetic IP conflict at 192.168.1.42.",
+                "confidence": 0.96
+              }
+            ],
+            "first_occurrence": "2026-08-28T09:00:00Z",
+            "last_occurrence": "2026-08-28T09:10:00Z",
+            "occurrence_count": 2,
+            "metadata": {
+              "raw_mac": "aa:bb:cc:dd:ee:ff",
+              "operator_note": "Synthetic free-form note must not cross the boundary."
+            }
+          },
+          {
+            "id": "alert-new-service",
+            "rule_id": "network.new_service",
+            "title": "Synthetic newly observed service",
+            "severity": "medium",
+            "confidence": 0.82,
+            "status": "acknowledged",
+            "asset_id": "asset-secondary-workstation",
+            "why": "Synthetic service appeared on tcp/8443 after the baseline.",
+            "recommendation": "Review the service without assuming compromise.",
+            "evidence": [
+              {
+                "id": "alert-evidence-new-service",
+                "source": "synthetic-scan",
+                "summary": "Synthetic tcp/8443 was newly observed.",
+                "confidence": 0.82
+              }
+            ],
+            "first_occurrence": "2026-08-28T13:01:00Z",
+            "last_occurrence": "2026-08-28T13:01:00Z",
+            "occurrence_count": 1,
+            "metadata": {
+              "flow_id": "flow-local-complete",
+              "product_banner": "Sensitive Synthetic Product Banner",
+              "raw_version": "99.0-secret"
+            }
+          },
+          {
+            "id": "alert-flow-context",
+            "rule_id": "network.partial_flow_context",
+            "title": "Synthetic partial flow context",
+            "severity": "medium",
+            "confidence": 0.61,
+            "status": "open",
+            "asset_id": "asset-stable-tv",
+            "why": "A capacity-flushed flow involving api.example-sensitive.test needs cautious review.",
+            "recommendation": "Do not infer causality from a partial flow.",
+            "evidence": [
+              {
+                "id": "alert-evidence-flow-context",
+                "source": "synthetic-flow-detector",
+                "summary": "flow-ambiguous-capacity was partial.",
+                "confidence": 0.61
+              }
+            ],
+            "first_occurrence": "2026-08-28T12:00:06Z",
+            "last_occurrence": "2026-08-28T12:00:06Z",
+            "occurrence_count": 1,
+            "metadata": {
+              "flow_id": "flow-ambiguous-capacity",
+              "session_token": "secret-session-token",
+              "authorization": "Bearer secret-session-token",
+              "csrf_state": "synthetic-csrf-canary",
+              "path": "/private/path/example"
+            }
+          },
+          {
+            "id": "alert-service-disappeared",
+            "rule_id": "network.service_disappeared",
+            "title": "Synthetic service disappearance",
+            "severity": "low",
+            "confidence": 0.74,
+            "status": "resolved",
+            "asset_id": "asset-secondary-workstation",
+            "why": "Synthetic tcp/8080 was absent from a complete comparison scan.",
+            "recommendation": "Treat disappearance as a service-state observation, not maliciousness.",
+            "evidence": [
+              {
+                "id": "alert-evidence-service-disappeared",
+                "source": "synthetic-scan-diff",
+                "summary": "Complete synthetic scan no longer observed tcp/8080.",
+                "confidence": 0.74
+              }
+            ],
+            "first_occurrence": "2026-08-29T08:05:00Z",
+            "last_occurrence": "2026-08-29T08:05:00Z",
+            "occurrence_count": 1,
+            "metadata": {
+              "scan_id": "scan-complete",
+              "service_port": 8080
+            }
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/investigations?limit=200",
+      "status": 200,
+      "content_type": "application/json",
+      "body": {
+        "items": [
+          {
+            "id": "investigation-partial-evidence",
+            "title": "Synthetic investigation with partial evidence",
+            "status": "open",
+            "risk_score": 72,
+            "confidence": 0.68,
+            "primary_asset_id": "asset-stable-tv",
+            "primary_asset_name": "living-room-appletv",
+            "primary_destination": "api.example-sensitive.test",
+            "first_seen": "2026-08-28T10:00:00Z",
+            "last_seen": "2026-08-28T12:00:06Z",
+            "occurrence_count": 3,
+            "correlation_key": "1:synthetic-shared-community-id",
+            "summary": "Synthetic free-form investigation summary with 192.168.1.42.",
+            "score_breakdown": [
+              {
+                "factor": "synthetic-severity",
+                "points": 40,
+                "reason": "Synthetic high-severity evidence."
+              },
+              {
+                "factor": "synthetic-correlation",
+                "points": 32,
+                "reason": "Synthetic repeated relationship evidence."
+              }
+            ],
+            "evidence_count": 3,
+            "suppressed": false,
+            "supporting_evidence": [],
+            "recommended_actions": [
+              "Read /private/path/example and contact operator@example.test."
+            ]
+          }
+        ],
+        "next_cursor": "aW52ZXN0aWdhdGlvbnMtcGFnZS0y"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/investigations?cursor=aW52ZXN0aWdhdGlvbnMtcGFnZS0y&limit=200",
+      "status": 200,
+      "content_type": "application/json",
+      "body": {
+        "items": [
+          {
+            "id": "investigation-suppressed",
+            "title": "Synthetic suppression-adjusted investigation",
+            "status": "acknowledged",
+            "risk_score": 0,
+            "confidence": 0.77,
+            "primary_asset_id": "asset-low-confidence",
+            "primary_asset_name": "synthetic-unresolved-device",
+            "primary_destination": "candidate-a.synthetic-example.test",
+            "first_seen": "2026-08-28T09:00:00Z",
+            "last_seen": "2026-08-29T08:05:00Z",
+            "occurrence_count": 2,
+            "correlation_key": "synthetic-suppression-correlation",
+            "summary": "Synthetic suppression lowers priority but does not delete evidence.",
+            "score_breakdown": [
+              {
+                "factor": "synthetic-base-priority",
+                "points": 60,
+                "reason": "Synthetic pre-suppression priority."
+              },
+              {
+                "factor": "suppression",
+                "points": -100,
+                "reason": "Synthetic scoped suppression adjustment."
+              }
+            ],
+            "evidence_count": 2,
+            "suppressed": true,
+            "supporting_evidence": [],
+            "recommended_actions": [
+              "Review evidence despite suppression."
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/investigations/investigation-partial-evidence/evidence?limit=200",
+      "status": 200,
+      "content_type": "application/json",
+      "body": {
+        "items": [
+          {
+            "id": "evidence-partial-flow",
+            "type": "flow",
+            "resource_id": "flow-ambiguous-capacity",
+            "summary": "Synthetic capacity-flushed flow from 192.168.1.42.",
+            "confidence": 0.61,
+            "source": "synthetic-flow-detector",
+            "metadata": {
+              "flow_id": "flow-ambiguous-capacity",
+              "partial": true,
+              "capture_complete": false,
+              "raw_domain": "api.example-sensitive.test"
+            },
+            "observed_at": "2026-08-28T12:00:06Z"
+          },
+          {
+            "id": "evidence-alert-reference",
+            "type": "alert",
+            "resource_id": "alert-flow-context",
+            "summary": "Synthetic Alert reference; not permission for an Investigation-Alert link.",
+            "confidence": 0.68,
+            "source": "synthetic-investigation-correlator",
+            "metadata": {
+              "alert_id": "alert-flow-context",
+              "session": "secret-session-token"
+            },
+            "observed_at": "2026-08-28T12:00:07Z"
+          }
+        ],
+        "next_cursor": "ZXZpZGVuY2UtcGFnZS0y"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/investigations/investigation-partial-evidence/evidence?cursor=ZXZpZGVuY2UtcGFnZS0y&limit=200",
+      "status": 200,
+      "content_type": "application/json",
+      "body": {
+        "items": [
+          {
+            "id": "evidence-shared-community",
+            "type": "flow-correlation",
+            "resource_id": "1:synthetic-shared-community-id",
+            "summary": "Two synthetic flows shared one Community ID; no actor attribution follows.",
+            "confidence": 0.8,
+            "source": "synthetic-investigation-correlator",
+            "metadata": {
+              "community_id": "1:synthetic-shared-community-id",
+              "ja4": "t13d1516h2_8daaf6152771_02713d6af862"
+            },
+            "observed_at": "2026-08-28T12:00:08Z"
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/investigations/investigation-suppressed/evidence?limit=200",
+      "status": 200,
+      "content_type": "application/json",
+      "body": {
+        "items": [
+          {
+            "id": "evidence-suppression",
+            "type": "suppression",
+            "resource_id": "synthetic-suppression-scope",
+            "summary": "Synthetic suppression adjusted priority without removing evidence.",
+            "confidence": 1.0,
+            "source": "synthetic-suppression-engine",
+            "metadata": {
+              "operator": "operator@example.test",
+              "operator_note": "Synthetic note must be omitted."
+            },
+            "observed_at": "2026-08-29T08:05:01Z"
+          },
+          {
+            "id": "evidence-ip-conflict",
+            "type": "alert",
+            "resource_id": "alert-ip-conflict",
+            "summary": "Synthetic IP conflict evidence remains available after suppression.",
+            "confidence": 0.96,
+            "source": "synthetic-investigation-correlator",
+            "metadata": {
+              "raw_ip": "192.168.1.42",
+              "raw_mac": "aa:bb:cc:dd:ee:ff"
+            },
+            "observed_at": "2026-08-29T08:05:02Z"
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/scans?limit=200",
+      "status": 200,
+      "content_type": "application/json",
+      "body": {
+        "items": [
+          {
+            "id": "scan-complete",
+            "sensor_id": "sensor-gateway-a",
+            "initiator": "operator@example.test",
+            "profile": "synthetic-thorough",
+            "authorized_scope": "192.168.1.0/24",
+            "actual_targets": [
+              "192.168.1.42",
+              "192.168.1.99",
+              "192.168.1.120"
+            ],
+            "exclusions": [
+              "192.168.1.1"
+            ],
+            "scanner_version": "synthetic-scanner-1",
+            "scanner_backend": "synthetic",
+            "status": "completed",
+            "started_at": "2026-08-29T08:00:00Z",
+            "finished_at": "2026-08-29T08:05:00Z",
+            "target_count": 3,
+            "batch_count": 1,
+            "discovered_assets": 2,
+            "warnings": [],
+            "errors": [],
+            "effective_options": {
+              "command_argv": [
+                "synthetic-scanner",
+                "--config",
+                "/private/path/example"
+              ],
+              "session_token": "secret-session-token",
+              "interface": "synthetic-en0"
+            }
+          },
+          {
+            "id": "scan-cancelled",
+            "sensor_id": "sensor-host-b",
+            "initiator": "operator@example.test",
+            "profile": "synthetic-fast",
+            "authorized_scope": "192.168.1.0/24",
+            "actual_targets": [
+              "192.168.1.42",
+              "192.168.1.99",
+              "192.168.1.120"
+            ],
+            "exclusions": [],
+            "scanner_version": "synthetic-scanner-1",
+            "scanner_backend": "synthetic",
+            "status": "cancelled",
+            "started_at": "2026-08-29T09:00:00Z",
+            "finished_at": "2026-08-29T09:01:00Z",
+            "target_count": 3,
+            "batch_count": 1,
+            "discovered_assets": 1,
+            "warnings": [
+              "Synthetic cancellation means negative conclusions are invalid."
+            ],
+            "errors": [
+              "Synthetic scan cancelled before completion."
+            ],
+            "effective_options": {
+              "raw_target": "192.168.1.42",
+              "output_path": "/private/path/example"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/scans/scan-complete/diff",
+      "status": 200,
+      "content_type": "application/json",
+      "purpose": "Source-only Service lifecycle and Scan-Asset complexity. These rows do not authorize Phase 1 Service objects or Scan-Asset links.",
+      "body": {
+        "scan_id": "scan-complete",
+        "previous_scan_id": "scan-synthetic-previous",
+        "items": [
+          {
+            "id": "scan-diff-new-service",
+            "type": "new-port",
+            "address": "192.168.1.99",
+            "asset_id": "asset-secondary-workstation",
+            "summary": "Synthetic tcp/8443 appeared.",
+            "before": {},
+            "after": {
+              "port": 8443,
+              "protocol": "tcp",
+              "product": "Sensitive Synthetic Product Banner"
+            },
+            "observed_at": "2026-08-29T08:05:00Z"
+          },
+          {
+            "id": "scan-diff-service-disappeared",
+            "type": "closed-port",
+            "address": "192.168.1.99",
+            "asset_id": "asset-secondary-workstation",
+            "summary": "Synthetic tcp/8080 disappeared after a complete scan.",
+            "before": {
+              "port": 8080,
+              "protocol": "tcp"
+            },
+            "after": {},
+            "observed_at": "2026-08-29T08:05:00Z"
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/scans/scan-cancelled/diff",
+      "status": 200,
+      "content_type": "application/json",
+      "purpose": "Negative canary: a cancelled scan must not support service disappearance even if a diff-like row is present.",
+      "body": {
+        "scan_id": "scan-cancelled",
+        "previous_scan_id": "scan-complete",
+        "items": [
+          {
+            "id": "scan-diff-cancelled-false-negative",
+            "type": "closed-port",
+            "address": "192.168.1.42",
+            "asset_id": "asset-stable-tv",
+            "summary": "Synthetic incomplete observation; must not be presented as disappearance.",
+            "before": {
+              "port": 7000,
+              "protocol": "tcp"
+            },
+            "after": {},
+            "observed_at": "2026-08-29T09:01:00Z"
+          }
+        ]
+      }
+    }
+  ]
+}

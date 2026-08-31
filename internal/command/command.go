@@ -50,13 +50,19 @@ func Execute(args []string, environment Environment) int {
 		printHelp(environment.Stdout)
 		return ExitOK
 	}
+	ctx := context.Background()
+	command, commandArgs := remaining[0], remaining[1:]
+	// Foundry Lab key generation is an entirely local operation. Keep it
+	// usable even when the control-plane configuration or TLS material is not
+	// present; export still follows the normal configured client path below.
+	if command == "experimental" && len(commandArgs) >= 2 && commandArgs[0] == "foundry" && commandArgs[1] == "keygen" {
+		return runFoundryLabCommand(ctx, environment, config.Config{}, commandArgs, *jsonOutput)
+	}
 	cfg, err := loadConfig(*configPath)
 	if err != nil {
 		fmt.Fprintln(environment.Stderr, "configuration:", err)
 		return ExitUsage
 	}
-	ctx := context.Background()
-	command, commandArgs := remaining[0], remaining[1:]
 	switch command {
 	case "version":
 		if *jsonOutput {
@@ -98,6 +104,8 @@ func Execute(args []string, environment Environment) int {
 		return runDatasetCommand(ctx, environment, cfg, commandArgs, *jsonOutput)
 	case "completion":
 		return runCompletion(environment, commandArgs)
+	case "experimental":
+		return runFoundryLabCommand(ctx, environment, cfg, commandArgs, *jsonOutput)
 	case "assets", "asset", "flows", "alerts", "investigation", "investigations", "scans", "scan", "suppressions", "export":
 		return runAPICommand(ctx, environment, cfg, command, commandArgs, *jsonOutput)
 	default:
@@ -214,6 +222,16 @@ Discovery and state:
   suppressions list
   dataset list|status|update|import|re-enrich
   export assets|flows`, version.Version)
+	fmt.Fprint(writer, `
+
+Experimental:
+  experimental foundry keygen --output PATH
+                                  Create an owner-only pseudonym key locally
+  experimental foundry export --output DIR --from RFC3339
+    --pseudonym-key-file PATH [--to RFC3339] [--allow-partial] [--force]
+    [--max-records N] [--max-bytes N]
+                                  Write a bounded strict-privacy snapshot for manual upload
+`)
 }
 
 func trimErrorBody(value string) string {

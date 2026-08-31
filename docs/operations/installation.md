@@ -180,6 +180,10 @@ hash is stored in PostgreSQL, the change is audited, and existing sessions are
 revoked. Recovery requires database access and setting a new password through
 the same command; there is no email-reset path or second user.
 
+The current development policy temporarily accepts operator passwords from 6
+through 1,024 bytes. Use a longer unique password outside a short-lived local or
+trusted-LAN test, even though the lower bound permits a compact test credential.
+
 ## HTTPS and trusted devices
 
 HTTPS is mandatory. On first server start, Overwatch generates

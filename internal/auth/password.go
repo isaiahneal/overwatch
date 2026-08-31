@@ -18,14 +18,15 @@ const (
 	argonParallelism = 2
 	argonSaltBytes   = 16
 	argonKeyBytes    = 32
+	minimumPassword  = 6
 	maximumPassword  = 1024
 )
 
 // HashPassword returns a self-describing Argon2id encoded value. The plaintext
 // is never retained by this package and every call uses a fresh random salt.
 func HashPassword(password []byte) (string, error) {
-	if len(password) < 12 || len(password) > maximumPassword {
-		return "", errors.New("password must be between 12 and 1024 bytes")
+	if len(password) < minimumPassword || len(password) > maximumPassword {
+		return "", errors.New("password must be between 6 and 1024 bytes")
 	}
 	salt := make([]byte, argonSaltBytes)
 	if _, err := rand.Read(salt); err != nil {
