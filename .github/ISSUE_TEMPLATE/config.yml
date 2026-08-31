@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/isaiahneal/overwatch/blob/main/SECURITY.md
+    about: Follow the private reporting process; never place exploit details in an issue.
+  - name: Support and troubleshooting
+    url: https://github.com/isaiahneal/overwatch/blob/main/SUPPORT.md
+    about: Read diagnostics, support scope, and safe log-sharing guidance.

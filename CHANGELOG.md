@@ -4,6 +4,14 @@ All notable changes to Overwatch are documented here.
 
 ## Unreleased
 
+- Refreshed the GitHub landing and contributor surface with a synthetic-data
+  console image, concise capability and safety guidance, security/support/
+  contribution policies, structured issue and pull-request templates,
+  CODEOWNERS, and grouped Dependabot updates.
+- Hardened CI with immutable action pins, concurrency cancellation, job
+  timeouts, manual dispatch, and one aggregate `required` job; removed stale
+  product naming, absolute paths, and a machine-specific capture-interface
+  default while correcting operational database guidance.
 - Added an isolated, local-only experimental Foundry Lab exporter with bounded
   REST collection, deterministic HMAC pseudonyms, explicit completeness
   semantics, owner-only bundle output, generated schemas, checksums, and

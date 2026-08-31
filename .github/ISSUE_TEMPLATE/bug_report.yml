@@ -1,0 +1,86 @@
+name: Bug report
+description: Report a reproducible Overwatch defect
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve Overwatch. Do not include credentials, private network data, or vulnerability details. Use the private process in SECURITY.md for security reports.
+  - type: input
+    id: version
+    attributes:
+      label: Overwatch version
+      description: Use `overwatch version` or provide the exact commit SHA.
+      placeholder: v1.3.1 or 7f91466
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Control plane or API
+        - Web console
+        - Sensor or capture
+        - Discovery
+        - Storage or migration
+        - CLI
+        - Enrichment or datasets
+        - Documentation or tooling
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Environment
+      options:
+        - macOS local
+        - Linux local
+        - Container
+        - CI or test fixture
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should have happened?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Observed behavior
+      description: What happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Provide the smallest deterministic sequence that reproduces the issue.
+      placeholder: |
+        1. Configure ...
+        2. Run ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Redacted diagnostics
+      description: Include relevant `doctor`, status, or log output after removing sensitive data.
+      render: shell
+  - type: checkboxes
+    id: boundaries
+    attributes:
+      label: Safety checks
+      options:
+        - label: I removed credentials, private keys, session data, real captures, and identifying network details.
+          required: true
+        - label: This is not a vulnerability report; security issues belong in the private SECURITY.md process.
+          required: true

@@ -29,8 +29,10 @@ test('asset inventory filters, sorts, selects, and cross-navigates', async ({ pa
   await page.getByLabel('Sort assets').selectOption('confidence');
 
   const search = page.getByRole('textbox', { name: 'Search assets' });
-  await search.fill('isaiah-mbp.local');
-  const evidenceBackedRow = page.locator('.inventory-row').filter({ hasText: 'isaiah-mbp.local' });
+  await search.fill('workstation-01.local');
+  const evidenceBackedRow = page
+    .locator('.inventory-row')
+    .filter({ hasText: 'workstation-01.local' });
   await expect(evidenceBackedRow).toBeVisible();
   await evidenceBackedRow.press('Enter');
   const drawer = page.getByRole('dialog');

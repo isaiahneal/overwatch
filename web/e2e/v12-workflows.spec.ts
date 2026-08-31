@@ -253,7 +253,7 @@ test('asset detail pages through persisted history and saves an audited role edi
     const path = requestPath(response.url());
     return response.request().method() === 'GET' && /^\/api\/v1\/assets\/[^/]+$/.test(path);
   });
-  const row = page.locator('.inventory-row').filter({ hasText: 'isaiah-mbp.local' });
+  const row = page.locator('.inventory-row').filter({ hasText: 'workstation-01.local' });
   await expect(row).toBeVisible();
   await row.press('Enter');
   const asset = (await (await assetResponse).json()) as AssetFixture;
@@ -475,11 +475,11 @@ test('global search uses the bounded real index and opens a retained asset resul
   const searchResponse = page.waitForResponse((response) => {
     return (
       requestPath(response.url()) === '/api/v1/search' &&
-      queryValue(response.url(), 'q') === 'isaiah'
+      queryValue(response.url(), 'q') === 'workstation'
     );
   });
   const input = page.getByRole('combobox', { name: 'Search all Overwatch evidence' });
-  await input.fill('isaiah');
+  await input.fill('workstation');
   const response = await searchResponse;
   expect(response.ok()).toBe(true);
   expect(queryValue(response.url(), 'limit')).toBe('20');
@@ -489,7 +489,7 @@ test('global search uses the bounded real index and opens a retained asset resul
   await expect(options.first()).toHaveAttribute('aria-selected', 'true');
   await input.press('Enter');
   await expect(page.getByRole('heading', { name: 'Asset inventory' })).toBeVisible();
-  await expect(page.getByRole('dialog')).toContainText('isaiah-mbp.local');
+  await expect(page.getByRole('dialog')).toContainText('workstation-01.local');
   await expect(page).toHaveURL(/#assets\?id=/);
 });
 
