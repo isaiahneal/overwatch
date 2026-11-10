@@ -3,7 +3,7 @@ module github.com/isaiahneal/overwatch
 go 1.27.0
 
 require (
-	github.com/gopacket/gopacket v1.7.1
+	github.com/gopacket/gopacket v1.7.2
 	github.com/jackc/pgx/v5 v5.10.0
 	github.com/oschwald/maxminddb-golang/v2 v2.5.0
 	golang.org/x/crypto v0.53.0
