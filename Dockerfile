@@ -1,11 +1,11 @@
-FROM node:26.7.0-alpine@sha256:aadf416b2cdce311a8811ba3f0608a61b77dbf997500e2eafe781b51f6a0b019 AS web
+FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json web/.npmrc ./
 RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-FROM golang:1.27.0-alpine@sha256:4c9fe60190a2a3350ddc51de80d0224b8a6698d12bdfc999fee45ea9d6c46dbc AS go
+FROM golang:1.27.3-alpine@sha256:fa3d596898d9f126af7c01d14ee7597bab3f39cccf392ef36b69fe77cd681f18 AS go
 ARG VERSION=development
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -16,7 +16,7 @@ COPY --from=web /src/web/dist/ ./internal/api/webdist/
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/isaiahneal/overwatch/internal/version.Version=${VERSION}" -o /out/overwatch-server ./cmd/overwatch-server \
     && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/isaiahneal/overwatch/internal/version.Version=${VERSION}" -o /out/overwatch-sensor-replay ./cmd/overwatch-sensor
 
-FROM alpine:3.23@sha256:fd791d74b68913cbb027c6546007b3f0d3bc45125f797758156952bc2d6daf40 AS sensor-replay
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS sensor-replay
 ARG VERSION=development
 LABEL org.opencontainers.image.title="Overwatch replay sensor" \
       org.opencontainers.image.version="${VERSION}"
@@ -27,7 +27,7 @@ RUN mkdir -p /app/data/spool && chown -R overwatch:overwatch /app/data
 USER overwatch
 ENTRYPOINT ["/usr/local/bin/overwatch-sensor-replay"]
 
-FROM alpine:3.23@sha256:fd791d74b68913cbb027c6546007b3f0d3bc45125f797758156952bc2d6daf40 AS server
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS server
 ARG VERSION=development
 LABEL org.opencontainers.image.title="Overwatch" \
       org.opencontainers.image.version="${VERSION}"
