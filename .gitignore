@@ -19,3 +19,12 @@ tmp/
 research/analytics/.venv/
 research/analytics/.pytest_cache/
 research/analytics/__pycache__/
+
+# Local credentials, packet captures, and database backups
+.env.*
+!.env.example
+*.key
+*.dump
+*.pcap
+*.pcapng
+!/fixtures/pcaps/overwatch-discovery.pcap

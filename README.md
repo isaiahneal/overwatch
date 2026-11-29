@@ -2,36 +2,20 @@
 
 [![Verify](https://github.com/isaiahneal/overwatch/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/isaiahneal/overwatch/actions/workflows/ci.yml)
 
-**Local-first network detection, asset intelligence, and explainable observability for networks you are authorized to monitor.**
+Overwatch is a single-operator network monitor for macOS and Linux. It combines
+packet metadata, Zeek logs, and Suricata events into a local inventory of devices
+and their connections. Open an investigation in the console to see which events
+contributed to its score.
 
-[Latest stable: v1.3.1](https://github.com/isaiahneal/overwatch/releases/tag/v1.3.1) ·
-[Installation](docs/operations/installation.md) ·
-[Architecture](docs/architecture/overview.md) ·
-[Security](SECURITY.md) ·
-[API](docs/api/README.md) ·
-[Contributing](CONTRIBUTING.md)
+**Status** · Alpha · [v1.3.1 release notes](docs/releases/1.3.1.md)
 
-**Status:** Alpha · **Platforms:** macOS and Linux · **Deployment:** Loopback or
-authenticated private LAN
+[Quick start](#quick-start-on-macos) · [Installation](docs/operations/installation.md) ·
+[Architecture](docs/architecture/overview.md) · [API](docs/api/README.md) ·
+[Security](SECURITY.md)
 
 ![Overwatch console showing a synthetic network overview](docs/assets/overwatch-console.png)
 
-> The console above is rendered from a deterministic synthetic showcase dataset. It contains no production capture data.
-
-Overwatch turns bounded network and host metadata into a coherent local picture:
-devices, conversations, services, changes, detections, and investigations with the
-evidence behind each conclusion. It is built for a single operator and a home-lab
-or private-network environment—not as an enterprise SIEM or a public internet
-service.
-
-## What Overwatch answers
-
-- Which devices exist, and what evidence links their addresses and names?
-- What communicated, in which observed direction, and how much?
-- Which domains and infrastructure are attributable to a remote endpoint?
-- Which services, identities, persistence paths, or traffic patterns changed?
-- Which weak signals belong together, and how was the investigation score built?
-- What can this sensor placement actually see—and what remains a blind spot?
+*The console shows synthetic traffic. A new installation starts empty.*
 
 ## At a glance
 
@@ -72,9 +56,9 @@ boundaries, and failure behavior.
 
 ## Quick start on macOS
 
-Prerequisites: Go 1.27, Node 26/npm 11, Docker Desktop, and optionally Nmap for
-active discovery. Live packet capture additionally needs libpcap headers and
-elevated capture permission.
+From the repository root, use Go 1.27, Node 26 with npm 11, and Docker Desktop.
+Install Nmap for active discovery. Live capture also requires libpcap headers
+and capture permission.
 
 ```bash
 make bootstrap
@@ -93,16 +77,13 @@ export OVERWATCH_OPERATOR_AUTH_ENABLED=1
 ```
 
 Open [https://127.0.0.1:7842](https://127.0.0.1:7842). The first launch creates
-a persistent local TLS certificate. The quick start uses the isolated
-`overwatch-dev-postgres` volume on loopback port 54330; the always-on native
-service uses port 54329, and development or release tests must never target that
-operational database.
+a persistent local TLS certificate. Development uses the loopback database on
+port 54330. Reserve port 54329 for the native service.
 
-A new database is intentionally empty. Configure a matching sensor token and
-the sensor's real `coverage_mode`, then replay an authorized capture or start a
-supported live sensor build. The UI reports coverage separately from sensor
-health; promiscuous mode never turns a host-local sensor into whole-LAN
-visibility.
+To populate the console, follow the [sensor setup guide](docs/operations/installation.md)
+to configure a matching sensor token and coverage mode. Replay a capture from
+your network or start a live sensor. The coverage indicator describes which
+traffic the sensor can observe.
 
 For trusted-LAN access, initialize the operator password first, enable operator
 authentication, bind one explicit private address, and set the matching HTTPS
