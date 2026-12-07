@@ -85,11 +85,6 @@ export function App() {
     queryFn: api.flows,
     enabled: page === 'overview',
   });
-  const alerts = useQuery({
-    queryKey: queryKeys.alerts,
-    queryFn: () => api.alerts(),
-    enabled: page === 'overview',
-  });
   const investigations = useQuery({
     queryKey: queryKeys.investigations('open'),
     queryFn: () => api.investigations('open'),
@@ -202,12 +197,13 @@ export function App() {
     setMobileNav(false);
   }, []);
 
-  const initialLoading = [summary, assets, flows, alerts, investigations, scans, sensors].some(
-    (query) => query.isLoading,
-  );
-  const initialError = [summary, assets, flows, alerts, investigations, scans, sensors].find(
-    (query) => query.isError,
-  )?.error;
+  const overviewQueries = [summary, assets, flows, investigations, scans, sensors];
+  const failedQueries = overviewQueries.filter((query) => query.isError);
+  const retryFailed = () => {
+    for (const query of failedQueries) void query.refetch();
+  };
+  const initialLoading = overviewQueries.some((query) => query.isLoading);
+  const initialError = failedQueries.find((query) => !query.data)?.error;
 
   return (
     <div className="app-shell">
@@ -359,14 +355,26 @@ export function App() {
               <p className="eyebrow">Control plane unavailable</p>
               <h1>Evidence could not be loaded.</h1>
               <p>{initialError.message}</p>
+              <button type="button" className="secondary-button" onClick={retryFailed}>
+                Retry failed requests
+              </button>
+            </div>
+          )}
+          {page === 'overview' && !initialError && failedQueries.length > 0 && (
+            <div className="overview-refresh-notice" role="status">
+              <span>Some evidence could not refresh. Showing the last available data.</span>
+              <button type="button" className="secondary-button" onClick={retryFailed}>
+                Retry
+              </button>
             </div>
           )}
           {!initialLoading && !initialError && page === 'overview' && summary.data && (
             <Overview
               summary={summary.data}
+              moreInvestigations={Boolean(investigations.data?.next_cursor)}
+              moreFlows={Boolean(flows.data?.next_cursor)}
               assets={assets.data?.items ?? []}
               flows={flows.data?.items ?? []}
-              alerts={alerts.data?.items ?? []}
               investigations={investigations.data?.items ?? []}
               scans={scans.data?.items ?? []}
               sensors={sensors.data?.items ?? []}

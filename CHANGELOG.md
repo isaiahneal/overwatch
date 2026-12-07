@@ -4,6 +4,10 @@ All notable changes to Overwatch are documented here.
 
 ## Unreleased
 
+- Put actionable investigations first on the overview. Cases open directly from
+  their priority row, retain their risk score on mobile, and stay visible with
+  a refresh warning when a background request fails.
+
 - Added an offline, reproducible Foundry Lab workflow for the synthetic fixture,
   with source provenance, bundle validation, and evaluation scoring.
 - Bound the Vite development server to loopback and restricted the Docker build

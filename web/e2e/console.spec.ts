@@ -7,7 +7,7 @@ test('dashboard renders live evidence without console errors', async ({ page }) 
     if (message.type() === 'error') browserErrors.push(message.text());
   });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Your network, resolved.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Network overview' })).toBeVisible();
   await expect(page.getByRole('button', { name: /Active assets/ })).toBeVisible();
   if ((page.viewportSize()?.width ?? 0) <= 740) {
     await expect(page.locator('.overview-mobile-network')).toBeVisible();

@@ -6001,3 +6001,35 @@ button:disabled {
     height: 44px;
   }
 }
+
+.overview-refresh-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--amber);
+  border-radius: 10px;
+}
+.overview-page .signal-panel {
+  min-height: auto;
+}
+.overview-page .signal-copy span {
+  max-width: 72ch;
+}
+.overview-page .signal-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 520px) {
+  .overview-page .signal-meta {
+    grid-column: 2;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 10px;
+  }
+}

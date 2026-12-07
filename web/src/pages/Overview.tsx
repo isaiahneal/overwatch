@@ -1,15 +1,7 @@
 import type { LucideIcon } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  Activity,
-  ArrowUpRight,
-  CircleAlert,
-  Radar,
-  Radio,
-  ShieldCheck,
-  Sparkles,
-} from 'lucide-react';
-import type { Alert, Asset, Flow, Investigation, ScanRun, Sensor, Summary } from '../lib/api';
+import { Activity, ArrowUpRight, CircleAlert, Radar, Radio, ShieldCheck, Box } from 'lucide-react';
+import type { Asset, Flow, Investigation, ScanRun, Sensor, Summary } from '../lib/api';
 import { api, relativeTime } from '../lib/api';
 import { queryKeys } from '../lib/queries';
 import { Topology } from '../components/Topology';
@@ -23,19 +15,21 @@ interface OverviewProps {
   summary: Summary;
   assets: Asset[];
   flows: Flow[];
-  alerts: Alert[];
   investigations: Investigation[];
   scans: ScanRun[];
   sensors: Sensor[];
-  navigate: (page: PageName) => void;
+  navigate: (page: PageName, params?: Record<string, string>) => void;
+  moreInvestigations: boolean;
+  moreFlows: boolean;
   onSelectAsset: (id: string) => void;
 }
 
 export function Overview({
   summary,
+  moreInvestigations,
+  moreFlows,
   assets,
   flows,
-  alerts,
   investigations,
   scans,
   sensors,
@@ -57,16 +51,20 @@ export function Overview({
   });
   const latestScan = scans[0];
   const sensor = sensors[0];
+  const queue = investigations
+    .filter((item) => !item.suppressed)
+    .sort(
+      (a, b) => b.risk_score - a.risk_score || Date.parse(b.last_seen) - Date.parse(a.last_seen),
+    );
   return (
     <div className="page-stack overview-page">
       <section className="welcome-band">
         <div>
-          <div className="eyebrow with-icon">
-            <Sparkles aria-hidden="true" /> Overwatch network intelligence
-          </div>
-          <h1>Your network, resolved.</h1>
+          <h1>Network overview</h1>
           <p>
-            Identity, behavior, and change—assembled from evidence your sensors actually observed.
+            {sensor
+              ? `Evidence from ${sensors.length.toLocaleString()} registered sensor${sensors.length === 1 ? '' : 's'}.`
+              : 'Waiting for a sensor heartbeat. Replay the sample capture to see your first devices and connections.'}
           </p>
         </div>
         <button
@@ -87,14 +85,12 @@ export function Overview({
         </div>
       )}
 
-      <CoverageBanner sensors={sensors} />
-
       <section className="metrics-grid" aria-label="Network summary">
         <Metric
           icon={NetworkIcon}
           label="Active assets"
           value={summary.active_assets}
-          detail={`${String(summary.new_assets)} new today`}
+          detail={`${String(summary.new_assets)} new in 24 hours`}
           tone="mint"
           onClick={() => navigate('assets')}
         />
@@ -102,10 +98,11 @@ export function Overview({
           icon={CircleAlert}
           label="Open investigations"
           value={investigations.length}
+          hasMore={moreInvestigations}
           detail={
-            investigations.some((item) => item.risk_score >= 80)
-              ? `${String(investigations.filter((item) => item.risk_score >= 80).length)} critical priority`
-              : `${String(summary.open_alerts)} supporting signals`
+            queue.some((item) => item.risk_score >= 80)
+              ? `${String(queue.filter((item) => item.risk_score >= 80).length)} critical priority`
+              : `${String(summary.open_alerts)} open signals`
           }
           tone="amber"
           onClick={() => navigate('investigations')}
@@ -114,7 +111,8 @@ export function Overview({
           icon={Activity}
           label="Observed flows"
           value={flows.length}
-          detail="Current evidence window"
+          hasMore={moreFlows}
+          detail="Recent conversations"
           tone="blue"
           onClick={() => navigate('flows')}
         />
@@ -122,11 +120,58 @@ export function Overview({
           icon={Radio}
           label="Sensor drops"
           value={summary.sensor_packet_drops}
-          detail={summary.sensor_packet_drops > 100 ? 'Needs review' : 'Within expected range'}
-          tone={summary.sensor_packet_drops > 100 ? 'rose' : 'violet'}
+          detail={sensor ? 'Cumulative across sensors' : 'Awaiting sensor data'}
+          tone={summary.sensor_packet_drops > 0 ? 'amber' : 'violet'}
           onClick={() => navigate('sensors')}
         />
       </section>
+
+      <section className="overview-grid network-first-grid">
+        <article className="panel signal-panel">
+          <PanelHeader
+            eyebrow="Correlated evidence"
+            title="Investigations requiring attention"
+            action="View all"
+            onAction={() => navigate('investigations')}
+          />
+          <div className="signal-list">
+            {queue.slice(0, 5).map((investigation) => (
+              <button
+                type="button"
+                className="signal-row"
+                key={investigation.id}
+                onClick={() => navigate('investigations', { id: investigation.id })}
+              >
+                <span
+                  className={`severity-bar ${investigation.risk_score >= 80 ? 'critical' : investigation.risk_score >= 60 ? 'high' : investigation.risk_score >= 35 ? 'medium' : 'low'}`}
+                />
+                <span className="signal-copy">
+                  <strong>{investigation.title}</strong>
+                  <span>{investigation.summary}</span>
+                </span>
+                <span className="signal-meta">
+                  risk {investigation.risk_score}
+                  <small>{relativeTime(investigation.last_seen)}</small>
+                </span>
+              </button>
+            ))}
+            {queue.length === 0 && (
+              <EmptyLine
+                icon={ShieldCheck}
+                text={
+                  investigations.length
+                    ? 'All open investigations in this view are suppressed.'
+                    : summary.open_alerts
+                      ? `${String(summary.open_alerts)} open signals are available for review.`
+                      : 'No open investigations in this view.'
+                }
+              />
+            )}
+          </div>
+        </article>
+      </section>
+
+      <CoverageBanner sensors={sensors} compact />
 
       <section className="overview-grid network-first-grid">
         <article className="panel topology-panel traffic-field-panel">
@@ -145,50 +190,6 @@ export function Overview({
             </button>
           </div>
         </article>
-
-        <article className="panel signal-panel">
-          <PanelHeader
-            eyebrow="Correlated evidence"
-            title="Investigations requiring attention"
-            action="View all"
-            onAction={() => navigate('investigations')}
-          />
-          <div className="signal-list">
-            {investigations.slice(0, 5).map((investigation) => (
-              <button
-                type="button"
-                className="signal-row"
-                key={investigation.id}
-                onClick={() => navigate('investigations')}
-              >
-                <span
-                  className={`severity-bar ${investigation.risk_score >= 80 ? 'critical' : investigation.risk_score >= 60 ? 'high' : investigation.risk_score >= 35 ? 'medium' : 'low'}`}
-                />
-                <span className="signal-copy">
-                  <strong>{investigation.title}</strong>
-                  <span>{investigation.summary}</span>
-                </span>
-                <span className="signal-meta">
-                  <i
-                    className={`severity-dot ${investigation.risk_score >= 80 ? 'critical' : investigation.risk_score >= 60 ? 'high' : 'medium'}`}
-                  />
-                  risk {investigation.risk_score}
-                  <small>{relativeTime(investigation.last_seen)}</small>
-                </span>
-              </button>
-            ))}
-            {investigations.length === 0 && (
-              <EmptyLine
-                icon={ShieldCheck}
-                text={
-                  alerts.length
-                    ? `${String(alerts.length)} signals are retained; none currently form an open investigation.`
-                    : 'No open investigations. Overwatch will correlate meaningful changes here.'
-                }
-              />
-            )}
-          </div>
-        </article>
       </section>
 
       <section className="triple-grid">
@@ -200,6 +201,9 @@ export function Overview({
             onAction={() => navigate('assets')}
           />
           <div className="mini-asset-list">
+            {!assets.length && (
+              <EmptyLine icon={Box} text="Devices appear here after a sensor observes them." />
+            )}
             {assets.slice(0, 4).map((asset, index) => (
               <button type="button" key={asset.id} onClick={() => onSelectAsset(asset.id)}>
                 <span className={`device-glyph glyph-${String((index % 4) + 1)}`}>
@@ -246,7 +250,10 @@ export function Overview({
               </div>
             </div>
           ) : (
-            <EmptyLine icon={Radar} text="No discovery runs yet. Authorized scopes are ready." />
+            <EmptyLine
+              icon={Radar}
+              text="No discovery runs yet. Open Discovery to review authorized scopes."
+            />
           )}
         </article>
         <article className="panel compact-panel sensor-card">
@@ -300,6 +307,7 @@ function Metric({
   value,
   detail,
   tone,
+  hasMore = false,
   onClick,
 }: {
   icon: LucideIcon;
@@ -307,6 +315,7 @@ function Metric({
   value: number;
   detail: string;
   tone: string;
+  hasMore?: boolean;
   onClick: () => void;
 }) {
   return (
@@ -316,7 +325,10 @@ function Metric({
       </span>
       <span className="metric-copy">
         <small>{label}</small>
-        <strong>{value.toLocaleString()}</strong>
+        <strong>
+          {value.toLocaleString()}
+          {hasMore ? '+' : ''}
+        </strong>
         <em>{detail}</em>
       </span>
       <span className="metric-arrow">

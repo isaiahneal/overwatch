@@ -58,7 +58,7 @@ test('operator login gates protected data and logout returns to the lock screen'
 
   await page.getByLabel('Operator password').fill('correct browser password');
   await page.getByRole('button', { name: 'Open console' }).click();
-  await expect(page.getByRole('heading', { name: 'Your network, resolved.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Network overview' })).toBeVisible();
   await expect.poll(() => protectedRequests.includes('/api/v1/events/stream')).toBe(true);
 
   const logout = page.getByRole('button', { name: 'Log out' });
