@@ -515,6 +515,8 @@ func buildRecords(ctx context.Context, source Source, options Options, exportID 
 		recordBase:                base(snapshotID),
 		ID:                        snapshotID,
 		CreatedAt:                 formatTime(createdAt),
+		SourceKind:                options.sourceKind,
+		ExportTimeBasis:           options.exportTimeBasis,
 		RequestedFrom:             formatTime(options.From),
 		RequestedTo:               formatTime(options.To),
 		EffectiveFrom:             formatTime(options.From),

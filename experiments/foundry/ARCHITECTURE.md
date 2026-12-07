@@ -53,7 +53,7 @@ This is the Phase 1 source inventory at the audited API contract. “Complete”
 
 ## Time selection and snapshot semantics
 
-The lower bound is mandatory. The upper bound is either supplied or frozen once at command start. The requested interval is half-open: `[from, to)`. The exporter retrieves public collection pages and then applies client-side selection:
+The lower bound is mandatory. The upper bound is either supplied or frozen once at command start. The requested interval is non-empty and half-open: `[from, to)`, with `requested_from < requested_to`. Phase 1 does not silently rewrite that interval: `effective_from` equals `requested_from`, and `effective_to` equals `requested_to`. The exporter retrieves public collection pages and then applies client-side selection:
 
 - Assets, flows, alerts, and investigations are ranged records. They are included when `start < to` and `end >= from`; a record beginning exactly at `to` is excluded, while a record ending at `to` overlaps time before the upper bound.
 - Investigation evidence is a point record. It is included when `observed_at >= from` and `observed_at < to`.
@@ -71,6 +71,8 @@ cutoff_enforced = false
 ```
 
 Those values are not synonymous with `complete=false`. `complete` answers whether every requested endpoint was exhaustively traversed under its available contract and all integrity checks succeeded. Transactional consistency and cutoff enforcement describe weaker cross-request semantics and remain false even when collection completeness is otherwise established.
+
+For both source kinds, the Export Snapshot's `created_at` equals the manifest's `export_started_at`; it identifies the instant at which that export began. The manifest's own `created_at` equals `export_completed_at`. Live exports use wall-clock instants. Synthetic exports use the deterministic logical fixture clock, so all four values equal the fixture's `requested_to` even though the command ran at a different wall-clock time.
 
 For cursor collections, every cursor is followed until no continuation remains. Repeated, malformed, oversized, or conflicting pages fail. For Sensors, Alerts, and Scans, a response shorter than the 200-row cap establishes that the bounded collection was not truncated at that request; exactly 200 rows without a continuation is partial. `--max-records` is a hard emitted-row bound: collection conservatively reserves the maximum object/link expansion of each accepted source row plus the ExportSnapshot row. JSONL is written incrementally under `--max-bytes`, so a small byte limit does not require materializing a whole output file. A request failure, record/byte cap, missing page, dangling relationship, duplicate conflict, or other loss is never silently converted into completeness. Without `--allow-partial`, it fails the export. With `--allow-partial`, the manifest, console report, dataset/link entries, warnings, and ExportSnapshot all retain the limitation.
 
@@ -106,7 +108,7 @@ schema_version, export_id, source_record_id
 
 | File | Specific fields after the base fields |
 |---|---|
-| `objects/export_snapshots.jsonl` | `id`, `created_at`, `requested_from`, `requested_to`, `effective_from`, `effective_to`, `complete`, `transactionally_consistent`, `cutoff_enforced`, `privacy_mode`, `source_server_version`, `source_api_version`, `asset_count`, `flow_count`, `alert_count`, `investigation_count`, `evidence_count`, `scan_count`, `sensor_count`, `domain_count`, `warning_count` |
+| `objects/export_snapshots.jsonl` | `id`, `created_at`, `source_kind`, `export_time_basis`, `requested_from`, `requested_to`, `effective_from`, `effective_to`, `complete`, `transactionally_consistent`, `cutoff_enforced`, `privacy_mode`, `source_server_version`, `source_api_version`, `asset_count`, `flow_count`, `alert_count`, `investigation_count`, `evidence_count`, `scan_count`, `sensor_count`, `domain_count`, `warning_count` |
 | `objects/sensors.jsonl` | `id`, `label_token`, `sensor_version?`, `last_heartbeat?`, `capture_state`, `coverage_state`, `packet_drop_count`, `decode_failure_count`, `flow_table_entries`, `flow_table_capacity`, `capacity_flow_flush_count`, `queue_depth`, `queue_capacity`, `spool_bytes`, `spool_capacity_bytes`, `spool_rejected_event_count`, `upload_lag_seconds`, `host_inspection_enabled`, `last_successful_delivery?` |
 | `objects/assets.jsonl` | `id`, `display_token`, `role`, `identity_confidence`, `first_seen`, `last_seen`, `merged`, `service_count`, `alert_count`, `investigation_count` |
 | `objects/flows.jsonl` | `id`, `sensor_id?`, `initiator_asset_id?`, `responder_asset_id?`, `started_at`, `ended_at`, `address_family`, `protocol`, `direction`, `initiator_scope`, `responder_scope`, `initiator_port`, `responder_port`, `initiator_packets`, `responder_packets`, `initiator_bytes`, `responder_bytes`, `partial`, `capture_complete`, `flush_reason?`, `orientation_confidence`, `community_id_token?`, `remote_ip_token?`, `domain_id?`, `domain_attribution_source?`, `domain_attribution_confidence?`, `domain_attribution_status`, `domain_attribution_candidates`, `asn?`, `country_code?`, `cloud_provider?`, `application_classification?`, `classification_confidence?` |
@@ -130,9 +132,9 @@ Only a selected domain attribution produces a Domain object/link. A flow with `d
 
 ## Bundle integrity and provenance
 
-The completed bundle contains `manifest.json`, `checksums.sha256`, a bundle README, generated JSON Schemas, nine object JSONL files, and five link JSONL files. Unsupported objects and links are listed in `manifest.json`; misleading empty Service/Detection or unsupported relationship files are not created.
+The completed bundle contains `manifest.json`, `checksums.sha256`, a bundle README, generated JSON Schemas, nine object JSONL files, and five link JSONL files. Bundle schema `2.0.0` requires `source_kind` and `export_time_basis` in both the manifest and Export Snapshot. `source_kind` distinguishes `synthetic_fixture` from `authenticated_rest_api`; `export_time_basis` distinguishes the synthetic fixture's deterministic logical replay clock from a live export's wall clock. Version 1 bundles must be regenerated rather than assigned inferred provenance. The generated README describes the matching provenance. Unsupported objects and links are listed in `manifest.json`; misleading empty Service/Detection or unsupported relationship files are not created.
 
-The manifest records endpoint paths, pages fetched, emitted/omitted counts, first/last row times, projection notices, partial reasons, warnings, source version, OpenAPI SHA-256 digest, total uncompressed bytes, and per-file checksums. Validation requires the built-in output catalog and generated schemas, exact primitive types, UTC timestamp formats, strict pseudonym shapes, unique object/link IDs, identical duplicates only where explicitly deduplicated, flat allowlisted JSONL fields, manifest count/completeness agreement, complete checksum inventory, and no dangling link endpoint.
+The manifest records endpoint paths, pages fetched, emitted/omitted counts, first/last row times, projection notices, partial reasons, warnings, source version, OpenAPI SHA-256 digest, total uncompressed bytes, and per-file checksums. Validation requires `pseudonym_algorithm=HMAC-SHA-256`, the built-in output catalog and generated schemas, exact primitive types, UTC timestamp formats, strict pseudonym shapes, unique object/link IDs, identical duplicates only where explicitly deduplicated, flat allowlisted JSONL fields, manifest count/completeness agreement, complete checksum inventory, and no dangling link endpoint.
 
 ## Deletion and key rotation
 

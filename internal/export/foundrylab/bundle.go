@@ -123,6 +123,11 @@ func writeBundle(ctx context.Context, options Options, manifest Manifest, built 
 	if err := validateBundle(ctx, stage); err != nil {
 		return 0, fmt.Errorf("validate completed bundle: %w", err)
 	}
+	if options.validateStagedBundle != nil {
+		if err := options.validateStagedBundle(stage); err != nil {
+			return 0, fmt.Errorf("validate staged bundle: %w", err)
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
@@ -288,13 +293,21 @@ func cloneStrings(values map[string]string) map[string]string {
 }
 
 func bundleREADME(manifest Manifest) []byte {
+	sourceDescription := `This is an experimental, read-only, strict-mode snapshot produced through the
+authenticated Overwatch REST API.`
+	if manifest.SourceKind == SourceKindSyntheticFixture {
+		sourceDescription = `This is an experimental, read-only, strict-mode snapshot produced offline from
+an explicitly synthetic fixture. No Overwatch runtime or Foundry service was
+contacted, and fixture-declared source versions are synthetic test metadata.`
+	}
 	return []byte(fmt.Sprintf(`# Overwatch Foundry Lab snapshot
 
 Export ID: %s
+Source kind: %s
+Export time basis: %s
 
-This is an experimental, read-only, strict-mode snapshot produced through the
-authenticated Overwatch REST API. Upload its JSONL files manually to a dedicated
-Foundry project. It is not a live integration and contains no Foundry credentials.
+%s Upload its JSONL files manually to a dedicated Foundry project. It is not a
+live integration and contains no Foundry credentials.
 
 The manifest is authoritative for completeness, unsupported datasets, projection
 limits, and provenance. This bundle is not transactionally consistent and the
@@ -307,7 +320,7 @@ data.
 
 Do not configure Actions, webhooks, writeback, or a connection back to Overwatch.
 Delete the uploaded datasets and Ontology objects when the experiment ends.
-`, manifest.ExportID))
+`, manifest.ExportID, manifest.SourceKind, manifest.ExportTimeBasis, sourceDescription))
 }
 
 func syncBundleDirectories(root string) error {

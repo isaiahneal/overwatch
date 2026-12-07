@@ -59,6 +59,8 @@ func buildManifest(options Options, exportID string, startedAt, completedAt time
 		RequestedTo:               formatTime(options.To),
 		EffectiveFrom:             formatTime(options.From),
 		EffectiveTo:               formatTime(options.To),
+		SourceKind:                options.sourceKind,
+		ExportTimeBasis:           options.exportTimeBasis,
 		SourceServerVersion:       collected.version.Version,
 		SourceAPIVersion:          collected.apiDigest,
 		PrivacyMode:               PrivacyMode,

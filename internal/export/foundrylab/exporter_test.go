@@ -1,6 +1,7 @@
 package foundrylab
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/hex"
@@ -166,12 +167,27 @@ func TestExportBuildsDeterministicPrivateReferentiallyClosedBundle(t *testing.T)
 }
 
 func TestCommittedSyntheticFixtureExportsPrivatelyAndValidates(t *testing.T) {
-	source, from, to, canaries := loadCommittedFixture(t)
+	if BundleSchemaVersion != "2.0.0" {
+		t.Fatalf("bundle contract=%q want explicit breaking-contract version 2.0.0", BundleSchemaVersion)
+	}
+	fixturePath := committedFixturePath(t)
+	fixture, err := LoadSyntheticFixture(fixturePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(fixture.identity(), BundleSchemaVersion+"|") {
+		t.Fatalf("synthetic fixture identity does not bind bundle schema: %q", fixture.identity())
+	}
+	from, to := fixture.Window()
+	if got, want := from, time.Date(2026, 8, 23, 0, 0, 0, 0, time.UTC); !got.Equal(want) {
+		t.Fatalf("fixture from=%s want %s", got, want)
+	}
+	if got, want := to, time.Date(2026, 8, 30, 0, 0, 0, 0, time.UTC); !got.Equal(want) {
+		t.Fatalf("fixture to=%s want %s", got, want)
+	}
 	output := filepath.Join(t.TempDir(), "committed-fixture-bundle")
-	options := fixtureOptions(output, fixtureKey(), time.Date(2026, 8, 30, 18, 0, 0, 0, time.UTC))
-	options.From = from
-	options.To = to
-	report, err := Export(t.Context(), source, options)
+	key := fixtureKey()
+	report, err := ExportSyntheticFixture(t.Context(), fixturePath, SyntheticOptions{OutputDir: output, PseudonymKey: key})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,12 +218,31 @@ func TestCommittedSyntheticFixtureExportsPrivatelyAndValidates(t *testing.T) {
 	if err := ValidateBundle(output); err != nil {
 		t.Fatalf("validate committed-fixture bundle: %v", err)
 	}
+	manifest := readManifest(t, output)
+	if report.SourceKind != SourceKindSyntheticFixture || manifest.SourceKind != SourceKindSyntheticFixture {
+		t.Fatalf("synthetic source provenance report=%q manifest=%q", report.SourceKind, manifest.SourceKind)
+	}
+	if report.ExportTimeBasis != ExportTimeBasisFixtureUpper || manifest.ExportTimeBasis != ExportTimeBasisFixtureUpper {
+		t.Fatalf("synthetic time basis report=%q manifest=%q", report.ExportTimeBasis, manifest.ExportTimeBasis)
+	}
+	logicalNow := formatTime(to)
+	if manifest.CreatedAt != logicalNow || manifest.ExportStartedAt != logicalNow || manifest.ExportCompletedAt != logicalNow || manifest.RequestedTo != logicalNow {
+		t.Fatalf("synthetic logical clock is inconsistent: created=%q started=%q completed=%q requested_to=%q", manifest.CreatedAt, manifest.ExportStartedAt, manifest.ExportCompletedAt, manifest.RequestedTo)
+	}
+	snapshots := readJSONLMaps(t, filepath.Join(output, "objects", "export_snapshots.jsonl"))
+	if len(snapshots) != 1 || snapshots[0]["source_kind"] != SourceKindSyntheticFixture || snapshots[0]["export_time_basis"] != ExportTimeBasisFixtureUpper || snapshots[0]["created_at"] != logicalNow {
+		t.Fatalf("synthetic Export Snapshot provenance=%v", snapshots)
+	}
+	readme, err := os.ReadFile(filepath.Join(output, "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(readme, []byte("produced offline from\nan explicitly synthetic fixture")) || bytes.Contains(readme, []byte("produced through the\nauthenticated Overwatch REST API")) {
+		t.Fatalf("synthetic README misstates provenance: %q", readme)
+	}
 	contents := readBundleContents(t, output)
-	canaries = append(canaries,
-		"1:synthetic-shared-community-id",
-		"t13d1516h2_8daaf6152771_02713d6af862",
-		hex.EncodeToString(options.PseudonymKey),
-	)
+	canaries := append(fixture.Canaries(), fixture.forbidden...)
+	canaries = append(canaries, keyOutputRepresentations(key)...)
 	for _, canary := range canaries {
 		if strings.Contains(contents, canary) {
 			t.Fatalf("committed fixture bundle exposed canary %q", canary)
@@ -219,6 +254,408 @@ func TestCommittedSyntheticFixtureExportsPrivatelyAndValidates(t *testing.T) {
 		}
 	}
 	assertPrivateModes(t, output)
+
+	secondOutput := filepath.Join(t.TempDir(), "committed-fixture-bundle")
+	secondReport, err := ExportSyntheticFixture(t.Context(), fixturePath, SyntheticOptions{OutputDir: secondOutput, PseudonymKey: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if secondReport.ExportID != report.ExportID || secondReport.TotalBytes != report.TotalBytes {
+		t.Fatalf("fixture export is not reproducible: first=%+v second=%+v", report, secondReport)
+	}
+	if diff := compareBundleTrees(t, output, secondOutput); diff != "" {
+		t.Fatalf("same fixture and key produced different bundle bytes: %s", diff)
+	}
+}
+
+func TestLegacyBundleVersionIsRejectedWithRegenerationGuidance(t *testing.T) {
+	output := filepath.Join(t.TempDir(), "bundle")
+	if _, err := ExportSyntheticFixture(t.Context(), committedFixturePath(t), SyntheticOptions{OutputDir: output, PseudonymKey: fixtureKey()}); err != nil {
+		t.Fatal(err)
+	}
+	manifest := readManifest(t, output)
+	manifest.BundleSchemaVersion = "1.0.0"
+	encoded, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(output, "manifest.json"), append(encoded, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = ValidateBundle(output)
+	if err == nil || !strings.Contains(err.Error(), "unsupported bundle schema version") || !strings.Contains(err.Error(), "regenerate") {
+		t.Fatalf("legacy bundle error=%v", err)
+	}
+}
+
+func TestManifestRejectsUnsupportedPseudonymAlgorithm(t *testing.T) {
+	output := filepath.Join(t.TempDir(), "bundle")
+	if _, err := ExportSyntheticFixture(t.Context(), committedFixturePath(t), SyntheticOptions{OutputDir: output, PseudonymKey: fixtureKey()}); err != nil {
+		t.Fatal(err)
+	}
+	manifest := readManifest(t, output)
+	manifest.PseudonymAlgorithm = "SHA-256"
+	encoded, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(output, "manifest.json"), append(encoded, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = ValidateBundle(output)
+	if err == nil || !strings.Contains(err.Error(), "pseudonym algorithm") {
+		t.Fatalf("unsupported pseudonym algorithm error=%v", err)
+	}
+}
+
+func TestManifestRequiresEveryObjectAndLinkOutput(t *testing.T) {
+	output := filepath.Join(t.TempDir(), "bundle")
+	if _, err := ExportSyntheticFixture(t.Context(), committedFixturePath(t), SyntheticOptions{OutputDir: output, PseudonymKey: fixtureKey()}); err != nil {
+		t.Fatal(err)
+	}
+	original := readManifest(t, output)
+	tests := []struct {
+		name   string
+		remove string
+	}{
+		{name: "Export Snapshot", remove: "export_snapshots"},
+		{name: "ordinary object", remove: "assets"},
+		{name: "relationship", remove: "asset_has_alert"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			manifest := original
+			manifest.Datasets = append([]DatasetEntry(nil), original.Datasets...)
+			manifest.Links = append([]LinkEntry(nil), original.Links...)
+			manifest.Datasets = removeDatasetEntry(manifest.Datasets, test.remove)
+			manifest.Links = removeLinkEntry(manifest.Links, test.remove)
+			if _, err := validateManifestOutputs(manifest); err == nil || !strings.Contains(err.Error(), "omits required output "+test.remove) {
+				t.Fatalf("missing %s error=%v", test.remove, err)
+			}
+		})
+	}
+}
+
+func removeDatasetEntry(entries []DatasetEntry, name string) []DatasetEntry {
+	result := entries[:0]
+	for _, entry := range entries {
+		if entry.Name != name {
+			result = append(result, entry)
+		}
+	}
+	return result
+}
+
+func removeLinkEntry(entries []LinkEntry, name string) []LinkEntry {
+	result := entries[:0]
+	for _, entry := range entries {
+		if entry.Name != name {
+			result = append(result, entry)
+		}
+	}
+	return result
+}
+
+func TestSourceAndExportTimeBasisCombinationsAreFixed(t *testing.T) {
+	lower := "2026-08-23T00:00:00Z"
+	upper := "2026-08-30T00:00:00Z"
+	base := Manifest{
+		CreatedAt: upper, ExportStartedAt: upper, ExportCompletedAt: upper,
+		RequestedFrom: lower, RequestedTo: upper, EffectiveFrom: lower, EffectiveTo: upper,
+	}
+	tests := []struct {
+		name   string
+		source string
+		basis  string
+		start  string
+		ok     bool
+	}{
+		{name: "live wall clock", source: SourceKindAuthenticatedREST, basis: ExportTimeBasisWallClock, start: upper, ok: true},
+		{name: "synthetic fixture clock", source: SourceKindSyntheticFixture, basis: ExportTimeBasisFixtureUpper, start: upper, ok: true},
+		{name: "live cannot claim fixture clock", source: SourceKindAuthenticatedREST, basis: ExportTimeBasisFixtureUpper, start: upper},
+		{name: "synthetic cannot claim wall clock", source: SourceKindSyntheticFixture, basis: ExportTimeBasisWallClock, start: upper},
+		{name: "synthetic logical clock cannot drift", source: SourceKindSyntheticFixture, basis: ExportTimeBasisFixtureUpper, start: "2026-08-29T23:59:59Z"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			manifest := base
+			manifest.SourceKind = test.source
+			manifest.ExportTimeBasis = test.basis
+			manifest.ExportStartedAt = test.start
+			err := validateManifestProvenance(manifest)
+			if (err == nil) != test.ok {
+				t.Fatalf("error=%v want ok=%v", err, test.ok)
+			}
+		})
+	}
+}
+
+func TestManifestPhaseOneWindowIsOrderedAndExact(t *testing.T) {
+	base := Manifest{
+		SourceKind:        SourceKindAuthenticatedREST,
+		ExportTimeBasis:   ExportTimeBasisWallClock,
+		CreatedAt:         "2026-08-30T16:30:00Z",
+		ExportStartedAt:   "2026-08-30T16:29:00Z",
+		ExportCompletedAt: "2026-08-30T16:30:00Z",
+		RequestedFrom:     "2026-08-23T00:00:00Z",
+		RequestedTo:       "2026-08-30T00:00:00Z",
+		EffectiveFrom:     "2026-08-23T00:00:00Z",
+		EffectiveTo:       "2026-08-30T00:00:00Z",
+	}
+	if err := validateManifestProvenance(base); err != nil {
+		t.Fatalf("valid Phase 1 window: %v", err)
+	}
+	tests := []struct {
+		name    string
+		mutate  func(*Manifest)
+		message string
+	}{
+		{
+			name: "empty requested interval",
+			mutate: func(manifest *Manifest) {
+				manifest.RequestedFrom = manifest.RequestedTo
+			},
+			message: "requested interval",
+		},
+		{
+			name: "reversed requested interval",
+			mutate: func(manifest *Manifest) {
+				manifest.RequestedFrom = "2026-08-31T00:00:00Z"
+			},
+			message: "requested interval",
+		},
+		{
+			name: "different effective lower bound",
+			mutate: func(manifest *Manifest) {
+				manifest.EffectiveFrom = "2026-08-24T00:00:00Z"
+			},
+			message: "effective interval",
+		},
+		{
+			name: "different effective upper bound",
+			mutate: func(manifest *Manifest) {
+				manifest.EffectiveTo = "2026-08-29T00:00:00Z"
+			},
+			message: "effective interval",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			manifest := base
+			test.mutate(&manifest)
+			err := validateManifestProvenance(manifest)
+			if err == nil || !strings.Contains(err.Error(), test.message) {
+				t.Fatalf("window error=%v want message containing %q", err, test.message)
+			}
+		})
+	}
+}
+
+func TestLiveExportSnapshotCreatedAtMatchesManifestStart(t *testing.T) {
+	fixedNow := time.Date(2026, 8, 30, 16, 30, 0, 123456000, time.UTC)
+	options := fixtureOptions(filepath.Join(t.TempDir(), "bundle"), fixtureKey(), fixedNow)
+	if _, err := Export(t.Context(), newCompleteFixtureSource(t), options); err != nil {
+		t.Fatal(err)
+	}
+	manifest := readManifest(t, options.OutputDir)
+	definition, ok := schemaDefinition("export_snapshots")
+	if !ok {
+		t.Fatal("export_snapshots schema definition is missing")
+	}
+	_, _, records, err := validateJSONLObjectFile(t.Context(), options.OutputDir, manifest.ExportID, "export_snapshots", definition.Path, definition.SchemaPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateExportSnapshotProvenance(manifest, records); err != nil {
+		t.Fatalf("valid live Export Snapshot: %v", err)
+	}
+	records[0]["created_at"] = formatTime(fixedNow.Add(-time.Second))
+	err = validateExportSnapshotProvenance(manifest, records)
+	if err == nil || !strings.Contains(err.Error(), "created_at") || !strings.Contains(err.Error(), "export_started_at") {
+		t.Fatalf("live Export Snapshot timestamp mismatch error=%v", err)
+	}
+}
+
+func TestSyntheticExportIdentityBindsExactBoundedFixtureBytes(t *testing.T) {
+	originalPath := committedFixturePath(t)
+	original, err := os.ReadFile(originalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(original, &document); err != nil {
+		t.Fatal(err)
+	}
+	document["notice"] = document["notice"].(string) + " Content-identity regression variant."
+	mutated, err := json.MarshalIndent(document, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutated = append(mutated, '\n')
+	mutatedPath := filepath.Join(t.TempDir(), "synthetic-source-api.json")
+	if err := os.WriteFile(mutatedPath, mutated, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	root := t.TempDir()
+	first, err := ExportSyntheticFixture(t.Context(), originalPath, SyntheticOptions{
+		OutputDir: filepath.Join(root, "original"), PseudonymKey: fixtureKey(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := ExportSyntheticFixture(t.Context(), mutatedPath, SyntheticOptions{
+		OutputDir: filepath.Join(root, "mutated"), PseudonymKey: fixtureKey(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ExportID == second.ExportID {
+		t.Fatalf("content-distinct fixtures shared export ID %q", first.ExportID)
+	}
+}
+
+func TestExportRejectsUnrecognizedSourceProvenance(t *testing.T) {
+	options := fixtureOptions(filepath.Join(t.TempDir(), "bundle"), fixtureKey(), time.Date(2026, 8, 30, 18, 30, 0, 0, time.UTC))
+	options.sourceKind = "caller_asserted_source"
+	_, err := Export(t.Context(), newCompleteFixtureSource(t), options)
+	if err == nil || !strings.Contains(err.Error(), "source kind is invalid") {
+		t.Fatalf("error=%v want source-kind validation failure", err)
+	}
+}
+
+func TestSyntheticFixtureInsideForcedOutputRejectedThroughSymlinkedParent(t *testing.T) {
+	root := t.TempDir()
+	destination := filepath.Join(root, "bundle")
+	if err := os.Mkdir(destination, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fixtureBytes, err := os.ReadFile(committedFixturePath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixturePath := filepath.Join(destination, "synthetic-source-api.json")
+	if err := os.WriteFile(fixturePath, fixtureBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(root, "fixture-parent-alias")
+	if err := os.Symlink(destination, alias); err != nil {
+		t.Fatal(err)
+	}
+	aliasedFixture := filepath.Join(alias, filepath.Base(fixturePath))
+
+	_, err = ExportSyntheticFixture(t.Context(), aliasedFixture, SyntheticOptions{
+		OutputDir: destination, PseudonymKey: fixtureKey(), Force: true,
+	})
+	if err == nil || !strings.Contains(err.Error(), "must not be inside") {
+		t.Fatalf("error=%v want symlink-aware containment refusal", err)
+	}
+	remaining, readErr := os.ReadFile(fixturePath)
+	if readErr != nil || !bytes.Equal(remaining, fixtureBytes) {
+		t.Fatalf("forced output changed contained fixture: error=%v", readErr)
+	}
+}
+
+func TestSyntheticFixtureInsideCaseAliasedForcedOutputIsPreserved(t *testing.T) {
+	root := t.TempDir()
+	destination := filepath.Join(root, "CaseBundle")
+	if err := os.Mkdir(destination, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(root, "casebundle")
+	destinationInfo, err := os.Stat(destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliasInfo, err := os.Stat(alias)
+	if err != nil || !os.SameFile(destinationInfo, aliasInfo) {
+		t.Skip("filesystem does not expose case-insensitive aliases")
+	}
+	fixtureBytes, err := os.ReadFile(committedFixturePath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixturePath := filepath.Join(destination, "synthetic-source-api.json")
+	if err := os.WriteFile(fixturePath, fixtureBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = ExportSyntheticFixture(t.Context(), fixturePath, SyntheticOptions{
+		OutputDir: alias, PseudonymKey: fixtureKey(), Force: true,
+	})
+	if err == nil || !strings.Contains(err.Error(), "must not be inside") {
+		t.Fatalf("error=%v want case-aware containment refusal", err)
+	}
+	remaining, readErr := os.ReadFile(fixturePath)
+	if readErr != nil || !bytes.Equal(remaining, fixtureBytes) {
+		t.Fatalf("case-aliased forced output changed fixture: error=%v", readErr)
+	}
+}
+
+func TestSyntheticFixturePrivacyFailurePreservesPriorDestination(t *testing.T) {
+	fixturePath := committedFixturePath(t)
+	encoded, err := os.ReadFile(fixturePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(encoded, &document); err != nil {
+		t.Fatal(err)
+	}
+	document["canaries_that_must_not_appear_in_generated_bundle"] = []string{"strict"}
+	mutated, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutatedPath := filepath.Join(t.TempDir(), "synthetic-source-api.json")
+	if err := os.WriteFile(mutatedPath, mutated, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	destination := filepath.Join(root, "existing-bundle")
+	if err := os.Mkdir(destination, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(destination, "sentinel")
+	if err := os.WriteFile(sentinel, []byte("preserve me"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = ExportSyntheticFixture(t.Context(), mutatedPath, SyntheticOptions{OutputDir: destination, PseudonymKey: fixtureKey(), Force: true})
+	if err == nil || !strings.Contains(err.Error(), "privacy canary") {
+		t.Fatalf("error=%v want staged privacy-canary failure", err)
+	}
+	contents, readErr := os.ReadFile(sentinel)
+	if readErr != nil || string(contents) != "preserve me" {
+		t.Fatalf("prior destination changed after staged privacy failure: contents=%q error=%v", contents, readErr)
+	}
+	entries, readErr := os.ReadDir(root)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	for _, entry := range entries {
+		if strings.Contains(entry.Name(), ".tmp-") || strings.Contains(entry.Name(), ".previous-") {
+			t.Fatalf("staging artifact remained after privacy failure: %s", entry.Name())
+		}
+	}
+}
+
+func TestSyntheticFixtureResponseReturnsDefensiveCopy(t *testing.T) {
+	fixture, err := LoadSyntheticFixture(committedFixturePath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	contentType, body, ok := fixture.Response("/api/v1/version")
+	if !ok || contentType != "application/json" || !json.Valid(body) {
+		t.Fatalf("response ok=%t content_type=%q body=%q", ok, contentType, body)
+	}
+	body[0] = 'x'
+	_, second, ok := fixture.Response("/api/v1/version")
+	if !ok || !json.Valid(second) {
+		t.Fatal("caller mutation changed stored fixture response")
+	}
+	if _, _, ok := fixture.Response("/api/v1/missing"); ok {
+		t.Fatal("fixture returned a response for an undeclared path")
+	}
 }
 
 func TestExportCollapsesSameAssetFlowEndpointsIntoOneRelationship(t *testing.T) {
@@ -625,7 +1062,7 @@ func TestStrictSchemaValidationRejectsSelfAuthorizedFieldsRawTokensAndWrongTypes
 	if err := os.WriteFile(schemaPath, tampered, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := validateJSONL(t.Context(), root, "export:"+strings.Repeat("e", 64), "assets", definition.Path, definition.SchemaPath, false); err == nil || !strings.Contains(err.Error(), "strict generated schema") {
+	if _, _, _, err := validateJSONL(t.Context(), root, "export:"+strings.Repeat("e", 64), "assets", definition.Path, definition.SchemaPath, false, false); err == nil || !strings.Contains(err.Error(), "strict generated schema") {
 		t.Fatalf("tampered allowlist validation error=%v", err)
 	}
 
@@ -651,7 +1088,7 @@ func TestStrictSchemaValidationRejectsSelfAuthorizedFieldsRawTokensAndWrongTypes
 	if err := os.WriteFile(objectPath, encoded, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := validateJSONL(t.Context(), root, exportID, "assets", definition.Path, definition.SchemaPath, false); err == nil || !strings.Contains(err.Error(), "strict pseudonym") {
+	if _, _, _, err := validateJSONL(t.Context(), root, exportID, "assets", definition.Path, definition.SchemaPath, false, false); err == nil || !strings.Contains(err.Error(), "strict pseudonym") {
 		t.Fatalf("raw token validation error=%v", err)
 	}
 
@@ -669,7 +1106,7 @@ func TestStrictSchemaValidationRejectsSelfAuthorizedFieldsRawTokensAndWrongTypes
 	if err := os.WriteFile(objectPath, encoded, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := validateJSONL(t.Context(), root, exportID, "assets", definition.Path, definition.SchemaPath, false); err == nil || !strings.Contains(err.Error(), "not an integer") {
+	if _, _, _, err := validateJSONL(t.Context(), root, exportID, "assets", definition.Path, definition.SchemaPath, false, false); err == nil || !strings.Contains(err.Error(), "not an integer") {
 		t.Fatalf("wrong type validation error=%v", err)
 	}
 }
@@ -685,6 +1122,75 @@ func TestExportRejectsBroadDestructiveOutputTargets(t *testing.T) {
 				t.Fatalf("broad output target %q was accepted", target)
 			}
 		})
+	}
+}
+
+func TestExportRejectsFilesystemAliasesOfCurrentWorkingDirectory(t *testing.T) {
+	root := t.TempDir()
+	workingDirectory := filepath.Join(root, "CaseWorkingDirectory")
+	if err := os.Mkdir(workingDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("symlink", func(t *testing.T) {
+		alias := filepath.Join(root, "working-directory-link")
+		if err := os.Symlink(workingDirectory, alias); err != nil {
+			t.Fatal(err)
+		}
+		t.Chdir(workingDirectory)
+		if _, err := safeOutputDirectory(alias); err == nil || !strings.Contains(err.Error(), "current working directory") {
+			t.Fatalf("symlink alias of current working directory was accepted: %v", err)
+		}
+		if output, err := safeOutputDirectory(filepath.Join(alias, "new-bundle")); err != nil || output == "" {
+			t.Fatalf("absent child output through symlink was rejected: output=%q error=%v", output, err)
+		}
+	})
+
+	t.Run("case insensitive", func(t *testing.T) {
+		alias := filepath.Join(root, "caseworkingdirectory")
+		workingInfo, err := os.Stat(workingDirectory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		aliasInfo, err := os.Stat(alias)
+		if err != nil || !os.SameFile(workingInfo, aliasInfo) {
+			t.Skip("filesystem does not expose case-insensitive aliases")
+		}
+		t.Chdir(workingDirectory)
+		if _, err := safeOutputDirectory(alias); err == nil || !strings.Contains(err.Error(), "current working directory") {
+			t.Fatalf("case alias of current working directory was accepted: %v", err)
+		}
+		if output, err := safeOutputDirectory(filepath.Join(alias, "new-bundle")); err != nil || output == "" {
+			t.Fatalf("absent child output through case alias was rejected: output=%q error=%v", output, err)
+		}
+	})
+}
+
+func TestExportRejectsAncestorOfCurrentWorkingDirectory(t *testing.T) {
+	root := t.TempDir()
+	ancestor := filepath.Join(root, "projects")
+	workingDirectory := filepath.Join(ancestor, "overwatch")
+	sibling := filepath.Join(ancestor, "sibling-project")
+	if err := os.MkdirAll(workingDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(sibling, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(sibling, "must-survive")
+	if err := os.WriteFile(marker, []byte("preserved"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(workingDirectory)
+
+	if _, err := safeOutputDirectory(ancestor); err == nil || !strings.Contains(err.Error(), "current working directory") {
+		t.Fatalf("ancestor output was accepted: %v", err)
+	}
+	if contents, err := os.ReadFile(marker); err != nil || string(contents) != "preserved" {
+		t.Fatalf("ancestor rejection changed sibling marker: contents=%q error=%v", contents, err)
+	}
+	if output, err := safeOutputDirectory(filepath.Join(workingDirectory, "output", "foundry-bundle")); err != nil || output == "" {
+		t.Fatalf("safe descendant bundle was rejected: output=%q error=%v", output, err)
 	}
 }
 
@@ -783,65 +1289,13 @@ func newCompleteFixtureSource(t *testing.T) *fixtureSource {
 	return source
 }
 
-func loadCommittedFixture(t *testing.T) (*fixtureSource, time.Time, time.Time, []string) {
+func committedFixturePath(t *testing.T) string {
 	t.Helper()
 	_, currentFile, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("locate exporter test source")
 	}
-	fixturePath := filepath.Join(filepath.Dir(currentFile), "..", "..", "..", "experiments", "foundry", "fixtures", "synthetic-source-api.json")
-	encoded, err := os.ReadFile(fixturePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var document struct {
-		Synthetic bool `json:"synthetic"`
-		Window    struct {
-			From string `json:"from"`
-			To   string `json:"to"`
-		} `json:"export_window"`
-		Canaries  []string `json:"canaries_that_must_not_appear_in_generated_bundle"`
-		Responses []struct {
-			Method   string          `json:"method"`
-			Path     string          `json:"path"`
-			Status   int             `json:"status"`
-			Body     json.RawMessage `json:"body"`
-			BodyText string          `json:"body_text"`
-		} `json:"responses"`
-	}
-	if err := json.Unmarshal(encoded, &document); err != nil {
-		t.Fatal(err)
-	}
-	if !document.Synthetic || len(document.Canaries) == 0 {
-		t.Fatal("committed Foundry fixture is not explicitly synthetic or has no privacy canaries")
-	}
-	from, err := time.Parse(time.RFC3339, document.Window.From)
-	if err != nil {
-		t.Fatal(err)
-	}
-	to, err := time.Parse(time.RFC3339, document.Window.To)
-	if err != nil {
-		t.Fatal(err)
-	}
-	source := &fixtureSource{responses: map[string]any{}, errors: map[string]error{}, bytes: map[string][]byte{}}
-	for _, response := range document.Responses {
-		if response.Method != "GET" || response.Status != 200 || response.Path == "" {
-			t.Fatalf("unsupported committed fixture response: method=%s path=%q status=%d", response.Method, response.Path, response.Status)
-		}
-		if response.BodyText != "" {
-			source.bytes[response.Path] = []byte(response.BodyText)
-			continue
-		}
-		var body any
-		if len(response.Body) == 0 || string(response.Body) == "null" {
-			t.Fatalf("committed fixture response %s has no body", response.Path)
-		}
-		if err := json.Unmarshal(response.Body, &body); err != nil {
-			t.Fatalf("decode committed fixture response %s: %v", response.Path, err)
-		}
-		source.responses[response.Path] = body
-	}
-	return source, from.UTC(), to.UTC(), append([]string(nil), document.Canaries...)
+	return filepath.Join(filepath.Dir(currentFile), "..", "..", "..", "experiments", "foundry", "fixtures", "synthetic-source-api.json")
 }
 
 func assetFixturePaths() (string, string) {
@@ -925,6 +1379,16 @@ func assertPrivateModes(t *testing.T, root string) {
 func assertManifestSemantics(t *testing.T, root string, totalBytes int64) {
 	t.Helper()
 	manifest := readManifest(t, root)
+	if manifest.SourceKind != SourceKindAuthenticatedREST {
+		t.Fatalf("live manifest source_kind=%q", manifest.SourceKind)
+	}
+	if manifest.ExportTimeBasis != ExportTimeBasisWallClock {
+		t.Fatalf("live manifest export_time_basis=%q", manifest.ExportTimeBasis)
+	}
+	snapshots := readJSONLMaps(t, filepath.Join(root, "objects", "export_snapshots.jsonl"))
+	if len(snapshots) != 1 || snapshots[0]["source_kind"] != SourceKindAuthenticatedREST || snapshots[0]["export_time_basis"] != ExportTimeBasisWallClock {
+		t.Fatalf("live Export Snapshot provenance=%v", snapshots)
+	}
 	if manifest.TransactionallyConsistent || manifest.CutoffEnforced || !manifest.Complete {
 		t.Fatalf("manifest overstates or understates semantics: %+v", manifest)
 	}
@@ -939,6 +1403,13 @@ func assertManifestSemantics(t *testing.T, root string, totalBytes int64) {
 		if !unsupported[name] {
 			t.Fatalf("manifest omits unsupported dataset %s", name)
 		}
+	}
+	readme, err := os.ReadFile(filepath.Join(root, "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(readme, []byte("produced through the\nauthenticated Overwatch REST API")) || bytes.Contains(readme, []byte("explicitly synthetic fixture")) {
+		t.Fatalf("live README misstates provenance: %q", readme)
 	}
 }
 

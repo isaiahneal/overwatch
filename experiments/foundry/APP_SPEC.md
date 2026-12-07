@@ -54,7 +54,7 @@ Query the single `owExportSnapshot` for the active project snapshot. If zero or 
 
 Display:
 
-- `id`, `createdAt`, `requestedFrom`, `requestedTo`, `effectiveFrom`, `effectiveTo`
+- `id`, `createdAt`, `sourceKind`, `exportTimeBasis`, `requestedFrom`, `requestedTo`, `effectiveFrom`, `effectiveTo`
 - `sourceServerVersion`, `sourceApiVersion`
 - `privacyMode`
 - `complete`, `transactionallyConsistent`, `cutoffEnforced`
@@ -64,6 +64,10 @@ Display:
 - detailed partial reasons, dataset completeness, and unsupported datasets once they are genuinely modeled; until then, the explicit model-gap state above
 
 Do not use a green “complete” badge by itself. Even endpoint-complete exports remain non-transactional and lack a common server cutoff.
+Label `createdAt` as the export-start instant; it equals the active manifest's
+`export_started_at`. For a synthetic run, explain that this is a logical
+fixture-clock value and show the separately recorded actual local execution time
+from the evaluation report. For a live run, it is the wall-clock export start.
 
 ### 2. Asset Explorer (`/assets`, `/assets/:id`)
 

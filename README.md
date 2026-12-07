@@ -68,7 +68,7 @@ read -r -s PGPASSWORD
 printf '\n'
 export PGPASSWORD
 make db-up
-export OVERWATCH_DATABASE_URL='postgres://overwatch@127.0.0.1:54330/overwatch?sslmode=disable'
+export OVERWATCH_DATABASE_URL="$(sed -n 's/^OVERWATCH_DATABASE_URL=//p' .env.example)"
 make migrate
 make build
 ./bin/overwatch auth set-password
@@ -81,9 +81,16 @@ a persistent local TLS certificate. Development uses the loopback database on
 port 54330. Reserve port 54329 for the native service.
 
 To populate the console, follow the [sensor setup guide](docs/operations/installation.md)
-to configure a matching sensor token and coverage mode. Replay a capture from
-your network or start a live sensor. The coverage indicator describes which
-traffic the sensor can observe.
+to configure a matching sensor token and coverage mode. For a first run, replay
+the deterministic capture included with the project:
+
+```bash
+./bin/overwatch sensor run --pcap ./fixtures/pcaps/overwatch-discovery.pcap
+```
+
+Refresh the console to inspect the devices and connections from the fixture.
+For live monitoring, the coverage indicator describes which traffic the sensor
+can observe.
 
 For trusted-LAN access, initialize the operator password first, enable operator
 authentication, bind one explicit private address, and set the matching HTTPS

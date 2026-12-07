@@ -52,10 +52,12 @@ func Execute(args []string, environment Environment) int {
 	}
 	ctx := context.Background()
 	command, commandArgs := remaining[0], remaining[1:]
-	// Foundry Lab key generation is an entirely local operation. Keep it
-	// usable even when the control-plane configuration or TLS material is not
-	// present; export still follows the normal configured client path below.
-	if command == "experimental" && len(commandArgs) >= 2 && commandArgs[0] == "foundry" && commandArgs[1] == "keygen" {
+	// Foundry Lab key generation and explicit fixture replay are entirely local
+	// operations. Keep them usable without control-plane configuration, TLS,
+	// credentials, or a running Overwatch service. Live export still follows
+	// the normal configured client path below.
+	if command == "experimental" && len(commandArgs) >= 2 && commandArgs[0] == "foundry" &&
+		(commandArgs[1] == "keygen" || commandArgs[1] == "export-fixture") {
 		return runFoundryLabCommand(ctx, environment, config.Config{}, commandArgs, *jsonOutput)
 	}
 	cfg, err := loadConfig(*configPath)
@@ -227,6 +229,9 @@ Discovery and state:
 Experimental:
   experimental foundry keygen --output PATH
                                   Create an owner-only pseudonym key locally
+  experimental foundry export-fixture --fixture PATH --output DIR
+    --pseudonym-key-file PATH [--force] [--max-records N] [--max-bytes N]
+                                  Replay only an explicit synthetic fixture offline
   experimental foundry export --output DIR --from RFC3339
     --pseudonym-key-file PATH [--to RFC3339] [--allow-partial] [--force]
     [--max-records N] [--max-bytes N]

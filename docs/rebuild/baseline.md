@@ -1,6 +1,6 @@
 # Overwatch rebuild baseline
 
-Recorded on 2026-08-23 in `${HOME}/overwatch`, before implementation.
+Recorded on 2026-08-23 in the checkout before implementation.
 
 ## Repository state
 

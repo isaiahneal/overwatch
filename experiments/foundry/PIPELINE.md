@@ -9,12 +9,25 @@ Foundry enrollment labels can move over time. The required resource model is inv
 Use only a successfully finalized bundle. From its parent directory, verify its checksum ledger before opening or uploading any row:
 
 ```bash
-cd ./overwatch-foundry-export
+cd ./output/foundry-lab-synthetic
 shasum -a 256 -c checksums.sha256
 ```
 
+For the initial evaluation, this must be the output of the documented
+`export-fixture` command. Do not substitute, inspect, overwrite, or upload a
+bundle under `./overwatch-foundry-export`; that path is reserved for real-source
+exports and is outside the synthetic evaluation.
+
 Then inspect `manifest.json` and confirm all of the following:
 
+- `bundle_schema_version` is exactly `2.0.0`; regenerate any version 1 bundle.
+- `source_kind` is exactly `synthetic_fixture` for the initial evaluation.
+- `export_time_basis` is exactly `fixture_window_upper_bound`; its export
+  timestamps are logical fixture-clock values, not the actual upload/run time.
+- `requested_from` is earlier than `requested_to`, and the effective interval
+  exactly matches that requested interval for Phase 1.
+- The Export Snapshot's `created_at` exactly matches the manifest's
+  `export_started_at`.
 - `privacy_mode` is `strict`.
 - `pseudonym_algorithm` is `HMAC-SHA-256`.
 - `transactionally_consistent` is `false`.
@@ -93,7 +106,7 @@ Apply to all 14 typed outputs:
 
 Apply these semantic expectations:
 
-- `ow_typed_export_snapshots` contains exactly one row; `privacy_mode='strict'`; `transactionally_consistent=false`; `cutoff_enforced=false`; its counts match the object outputs.
+- `ow_typed_export_snapshots` contains exactly one row; `source_kind='synthetic_fixture'`; `export_time_basis='fixture_window_upper_bound'`; `privacy_mode='strict'`; `transactionally_consistent=false`; `cutoff_enforced=false`; its counts match the object outputs.
 - Object `id` values are unique within each object dataset.
 - Link `id` values are unique within each link dataset.
 - `priority_score` is between 0 and 100 and `priority_semantics` retains the heuristic disclaimer.

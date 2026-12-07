@@ -31,24 +31,25 @@ type outputSchemaDefinition struct {
 	Record     any
 }
 
+var outputSchemaDefinitions = map[string]outputSchemaDefinition{
+	"export_snapshots":                {Path: "objects/export_snapshots.jsonl", SchemaPath: "schemas/export_snapshots.schema.json", Record: ExportSnapshotRecord{}},
+	"sensors":                         {Path: "objects/sensors.jsonl", SchemaPath: "schemas/sensors.schema.json", Record: SensorRecord{}},
+	"assets":                          {Path: "objects/assets.jsonl", SchemaPath: "schemas/assets.schema.json", Record: AssetRecord{}},
+	"flows":                           {Path: "objects/flows.jsonl", SchemaPath: "schemas/flows.schema.json", Record: FlowRecord{}},
+	"alerts":                          {Path: "objects/alerts.jsonl", SchemaPath: "schemas/alerts.schema.json", Record: AlertRecord{}},
+	"investigations":                  {Path: "objects/investigations.jsonl", SchemaPath: "schemas/investigations.schema.json", Record: InvestigationRecord{}},
+	"investigation_evidence":          {Path: "objects/investigation_evidence.jsonl", SchemaPath: "schemas/investigation_evidence.schema.json", Record: InvestigationEvidenceRecord{}},
+	"scans":                           {Path: "objects/scans.jsonl", SchemaPath: "schemas/scans.schema.json", Record: ScanRecord{}},
+	"domains":                         {Path: "objects/domains.jsonl", SchemaPath: "schemas/domains.schema.json", Record: DomainRecord{}},
+	"sensor_observed_flow":            {Path: "links/sensor_observed_flow.jsonl", SchemaPath: "schemas/sensor_observed_flow.schema.json", Link: true, Record: SensorObservedFlowLink{}},
+	"asset_participated_in_flow":      {Path: "links/asset_participated_in_flow.jsonl", SchemaPath: "schemas/asset_participated_in_flow.schema.json", Link: true, Record: AssetParticipatedInFlowLink{}},
+	"flow_attributed_to_domain":       {Path: "links/flow_attributed_to_domain.jsonl", SchemaPath: "schemas/flow_attributed_to_domain.schema.json", Link: true, Record: FlowAttributedToDomainLink{}},
+	"asset_has_alert":                 {Path: "links/asset_has_alert.jsonl", SchemaPath: "schemas/asset_has_alert.schema.json", Link: true, Record: AssetHasAlertLink{}},
+	"investigation_contains_evidence": {Path: "links/investigation_contains_evidence.jsonl", SchemaPath: "schemas/investigation_contains_evidence.schema.json", Link: true, Record: InvestigationContainsEvidenceLink{}},
+}
+
 func schemaDefinition(name string) (outputSchemaDefinition, bool) {
-	definitions := map[string]outputSchemaDefinition{
-		"export_snapshots":                {Path: "objects/export_snapshots.jsonl", SchemaPath: "schemas/export_snapshots.schema.json", Record: ExportSnapshotRecord{}},
-		"sensors":                         {Path: "objects/sensors.jsonl", SchemaPath: "schemas/sensors.schema.json", Record: SensorRecord{}},
-		"assets":                          {Path: "objects/assets.jsonl", SchemaPath: "schemas/assets.schema.json", Record: AssetRecord{}},
-		"flows":                           {Path: "objects/flows.jsonl", SchemaPath: "schemas/flows.schema.json", Record: FlowRecord{}},
-		"alerts":                          {Path: "objects/alerts.jsonl", SchemaPath: "schemas/alerts.schema.json", Record: AlertRecord{}},
-		"investigations":                  {Path: "objects/investigations.jsonl", SchemaPath: "schemas/investigations.schema.json", Record: InvestigationRecord{}},
-		"investigation_evidence":          {Path: "objects/investigation_evidence.jsonl", SchemaPath: "schemas/investigation_evidence.schema.json", Record: InvestigationEvidenceRecord{}},
-		"scans":                           {Path: "objects/scans.jsonl", SchemaPath: "schemas/scans.schema.json", Record: ScanRecord{}},
-		"domains":                         {Path: "objects/domains.jsonl", SchemaPath: "schemas/domains.schema.json", Record: DomainRecord{}},
-		"sensor_observed_flow":            {Path: "links/sensor_observed_flow.jsonl", SchemaPath: "schemas/sensor_observed_flow.schema.json", Link: true, Record: SensorObservedFlowLink{}},
-		"asset_participated_in_flow":      {Path: "links/asset_participated_in_flow.jsonl", SchemaPath: "schemas/asset_participated_in_flow.schema.json", Link: true, Record: AssetParticipatedInFlowLink{}},
-		"flow_attributed_to_domain":       {Path: "links/flow_attributed_to_domain.jsonl", SchemaPath: "schemas/flow_attributed_to_domain.schema.json", Link: true, Record: FlowAttributedToDomainLink{}},
-		"asset_has_alert":                 {Path: "links/asset_has_alert.jsonl", SchemaPath: "schemas/asset_has_alert.schema.json", Link: true, Record: AssetHasAlertLink{}},
-		"investigation_contains_evidence": {Path: "links/investigation_contains_evidence.jsonl", SchemaPath: "schemas/investigation_contains_evidence.schema.json", Link: true, Record: InvestigationContainsEvidenceLink{}},
-	}
-	definition, exists := definitions[name]
+	definition, exists := outputSchemaDefinitions[name]
 	return definition, exists
 }
 
@@ -110,6 +111,10 @@ func appendSchemaFields(typeOf reflect.Type, document *jsonSchema) error {
 			property.Description = "False for Phase 1 because the REST API offers no shared snapshot token."
 		case "cutoff_enforced":
 			property.Description = "False because source collection endpoints do not accept a common upper cutoff."
+		case "source_kind":
+			property.Description = "authenticated_rest_api for a live read-only REST export or synthetic_fixture for the offline evaluation fixture."
+		case "export_time_basis":
+			property.Description = "wall_clock for a live export or fixture_window_upper_bound for deterministic synthetic fixture timestamps."
 		case "country_code":
 			property.Description = "Approximate routing or registration context; not malicious actor attribution."
 		case "ambiguous":

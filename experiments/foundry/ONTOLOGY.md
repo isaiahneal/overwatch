@@ -42,6 +42,8 @@ Add these descriptions to the corresponding properties:
 | `complete` | Endpoint traversal/integrity completeness only; does not imply transactional consistency or server cutoff enforcement. |
 | `transactionallyConsistent` | Always false in Phase 1 because REST calls share no snapshot token. |
 | `cutoffEnforced` | Always false in Phase 1 because source collections share no server-side upper cutoff. |
+| `sourceKind` | `synthetic_fixture` for the initial offline evaluation; `authenticated_rest_api` is out of scope until separately approved. |
+| `exportTimeBasis` | `fixture_window_upper_bound` means export timestamps are deterministic logical replay times, not wall-clock execution times. |
 | `priorityScore` | Bounded heuristic operator priority from 0 through 100; not probability of compromise. |
 | `identityConfidence` | Confidence in asset identity clustering, not identity of a person or owner. |
 | `orientationConfidence` | Confidence that initiator/responder orientation reflects persisted evidence; canonical endpoint order is not causality. |
@@ -111,4 +113,4 @@ Validate these traversals in Object Explorer or an equivalent read-only view:
 - An Investigation reaches every exported Evidence row and no fabricated Alert link.
 - A cancelled Scan displays `negativeDiffPermitted=false` and has no Asset link.
 
-Finally, make the active Export Snapshot readily discoverable. Every downstream view must show or link back to its export ID, requested/effective interval, completeness, non-transactional state, cutoff state, privacy mode, source version/API digest, counts, and warning count. Detailed partial reasons and unsupported-dataset reasons currently live only in `manifest.json`; [APP_SPEC.md](./APP_SPEC.md) treats that as a gating model gap rather than pretending OSDK can query fields that the Ontology does not contain.
+Finally, make the active Export Snapshot readily discoverable. Every downstream view must show or link back to its export ID, source kind, export-time basis, requested/effective interval, completeness, non-transactional state, cutoff state, privacy mode, source version/API digest, counts, and warning count. Detailed partial reasons and unsupported-dataset reasons currently live only in `manifest.json`; [APP_SPEC.md](./APP_SPEC.md) treats that as a gating model gap rather than pretending OSDK can query fields that the Ontology does not contain.

@@ -113,15 +113,17 @@ func Export(ctx context.Context, source Source, options Options) (Report, error)
 		counts[name] = count
 	}
 	return Report{
-		ExportID:      exportID,
-		RequestedFrom: formatTime(options.From),
-		RequestedTo:   formatTime(options.To),
-		PrivacyMode:   PrivacyMode,
-		DatasetCounts: counts,
-		Complete:      manifest.Complete,
-		TotalBytes:    totalBytes,
-		Destination:   options.OutputDir,
-		Warnings:      append([]string(nil), manifest.Warnings...),
+		ExportID:        exportID,
+		RequestedFrom:   formatTime(options.From),
+		RequestedTo:     formatTime(options.To),
+		SourceKind:      options.sourceKind,
+		ExportTimeBasis: options.exportTimeBasis,
+		PrivacyMode:     PrivacyMode,
+		DatasetCounts:   counts,
+		Complete:        manifest.Complete,
+		TotalBytes:      totalBytes,
+		Destination:     options.OutputDir,
+		Warnings:        append([]string(nil), manifest.Warnings...),
 	}, nil
 }
 
@@ -134,6 +136,24 @@ func normalizeOptions(options Options) (Options, error) {
 		return Options{}, err
 	}
 	options.OutputDir = outputDir
+	if options.sourceKind == "" {
+		options.sourceKind = SourceKindAuthenticatedREST
+	}
+	if options.sourceKind != SourceKindAuthenticatedREST && options.sourceKind != SourceKindSyntheticFixture {
+		return Options{}, errors.New("export source kind is invalid")
+	}
+	if options.exportTimeBasis == "" {
+		options.exportTimeBasis = ExportTimeBasisWallClock
+	}
+	if options.exportTimeBasis != ExportTimeBasisWallClock && options.exportTimeBasis != ExportTimeBasisFixtureUpper {
+		return Options{}, errors.New("export time basis is invalid")
+	}
+	if options.sourceKind == SourceKindAuthenticatedREST && options.exportTimeBasis != ExportTimeBasisWallClock {
+		return Options{}, errors.New("authenticated REST exports must use wall-clock export timestamps")
+	}
+	if options.sourceKind == SourceKindSyntheticFixture && options.exportTimeBasis != ExportTimeBasisFixtureUpper {
+		return Options{}, errors.New("synthetic fixture exports must use the fixture upper bound as their logical export clock")
+	}
 	if options.From.IsZero() {
 		return Options{}, errors.New("export lower time bound is required")
 	}
@@ -172,25 +192,66 @@ func safeOutputDirectory(raw string) (string, error) {
 		return "", errors.New("export output directory is invalid")
 	}
 	root := filepath.VolumeName(absolute) + string(os.PathSeparator)
-	if absolute == root || filepath.Base(absolute) == "." || filepath.Base(absolute) == string(os.PathSeparator) {
-		return "", errors.New("export output directory cannot be a filesystem root")
+	targetInfo, statErr := os.Stat(absolute)
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		return "", errors.New("export output directory is invalid")
+	}
+	if errors.Is(statErr, os.ErrNotExist) {
+		targetInfo = nil
+	}
+	type protectedOutput struct {
+		path    string
+		message string
+	}
+	protected := []protectedOutput{
+		{path: root, message: "export output directory cannot be a filesystem root"},
 	}
 	if workingDirectory, workingErr := os.Getwd(); workingErr == nil {
-		if cleanWorkingDirectory, cleanErr := filepath.Abs(filepath.Clean(workingDirectory)); cleanErr == nil && absolute == cleanWorkingDirectory {
-			return "", errors.New("export output directory cannot replace the current working directory")
-		}
+		protected = append(protected, protectedOutput{path: workingDirectory, message: "export output directory cannot replace the current working directory"})
 	}
 	if homeDirectory, homeErr := os.UserHomeDir(); homeErr == nil {
-		if cleanHomeDirectory, cleanErr := filepath.Abs(filepath.Clean(homeDirectory)); cleanErr == nil && absolute == cleanHomeDirectory {
-			return "", errors.New("export output directory cannot replace the user home directory")
-		}
+		protected = append(protected, protectedOutput{path: homeDirectory, message: "export output directory cannot replace the user home directory"})
 	}
 	if temporaryDirectory := os.TempDir(); temporaryDirectory != "" {
-		if cleanTemporaryDirectory, cleanErr := filepath.Abs(filepath.Clean(temporaryDirectory)); cleanErr == nil && absolute == cleanTemporaryDirectory {
-			return "", errors.New("export output directory cannot replace the system temporary directory")
+		protected = append(protected, protectedOutput{path: temporaryDirectory, message: "export output directory cannot replace the system temporary directory"})
+	}
+	for _, guard := range protected {
+		matches, compareErr := sameOutputTarget(absolute, targetInfo, guard.path)
+		if compareErr != nil {
+			return "", errors.New("export output directory is invalid")
+		}
+		if matches {
+			return "", errors.New(guard.message)
+		}
+	}
+	for _, guard := range protected {
+		containsProtectedPath, containmentErr := PathWithinDirectory(guard.path, absolute)
+		if containmentErr != nil {
+			return "", errors.New("export output directory is invalid")
+		}
+		if containsProtectedPath {
+			return "", errors.New(guard.message)
 		}
 	}
 	return absolute, nil
+}
+
+func sameOutputTarget(absolute string, targetInfo os.FileInfo, protected string) (bool, error) {
+	protectedAbsolute, err := filepath.Abs(filepath.Clean(protected))
+	if err != nil {
+		return false, err
+	}
+	if absolute == protectedAbsolute {
+		return true, nil
+	}
+	if targetInfo == nil {
+		return false, nil
+	}
+	protectedInfo, err := os.Stat(protectedAbsolute)
+	if err != nil {
+		return false, err
+	}
+	return os.SameFile(targetInfo, protectedInfo), nil
 }
 
 func newExportID() (string, error) {

@@ -20,9 +20,10 @@ import (
 )
 
 const (
-	foundryLabUsage       = "usage: overwatch experimental foundry <keygen|export>"
-	foundryLabKeygenUsage = "usage: overwatch experimental foundry keygen --output PATH"
-	foundryLabExportUsage = "usage: overwatch experimental foundry export --output DIR --from RFC3339 [--to RFC3339] --pseudonym-key-file PATH [--allow-partial] [--force] [--max-records N] [--max-bytes N]"
+	foundryLabUsage        = "usage: overwatch experimental foundry <keygen|export|export-fixture>"
+	foundryLabKeygenUsage  = "usage: overwatch experimental foundry keygen --output PATH"
+	foundryLabExportUsage  = "usage: overwatch experimental foundry export --output DIR --from RFC3339 [--to RFC3339] --pseudonym-key-file PATH [--allow-partial] [--force] [--max-records N] [--max-bytes N]"
+	foundryLabFixtureUsage = "usage: overwatch experimental foundry export-fixture --fixture PATH --output DIR --pseudonym-key-file PATH [--force] [--max-records N] [--max-bytes N]"
 )
 
 type foundryLabExportFlags struct {
@@ -36,14 +37,23 @@ type foundryLabExportFlags struct {
 	MaxBytes         int64
 }
 
+type foundryLabFixtureFlags struct {
+	Fixture          string
+	OutputDir        string
+	PseudonymKeyFile string
+	Force            bool
+	MaxRecords       int
+	MaxBytes         int64
+}
+
 type foundryLabKeygenReport struct {
 	Created bool   `json:"created"`
 	Output  string `json:"output"`
 }
 
-// runFoundryLabCommand deliberately keeps key generation local. Only export
-// constructs a TLS client, resolves a CLI session, or contacts the control
-// plane.
+// runFoundryLabCommand keeps key generation and explicit fixture replay local.
+// Only the live export verb constructs a TLS client, resolves a CLI session,
+// or contacts the control plane.
 func runFoundryLabCommand(ctx context.Context, environment Environment, cfg config.Config, args []string, jsonOutput bool) int {
 	if len(args) < 2 || args[0] != "foundry" {
 		return usageError(environment, foundryLabUsage)
@@ -53,9 +63,57 @@ func runFoundryLabCommand(ctx context.Context, environment Environment, cfg conf
 		return runFoundryLabKeygen(environment, args[2:], jsonOutput)
 	case "export":
 		return runFoundryLabExport(ctx, environment, cfg, args[2:], jsonOutput)
+	case "export-fixture":
+		return runFoundryLabFixtureExport(ctx, environment, args[2:], jsonOutput)
 	default:
 		return usageError(environment, foundryLabUsage)
 	}
+}
+
+func runFoundryLabFixtureExport(parent context.Context, environment Environment, args []string, jsonOutput bool) int {
+	parsed, err := parseFoundryLabFixtureArgs(args)
+	if err != nil {
+		return usageError(environment, fmt.Sprintf("%v\n%s", err, foundryLabFixtureUsage))
+	}
+	keyContained, err := foundrylab.PathWithinDirectory(parsed.PseudonymKeyFile, parsed.OutputDir)
+	if err != nil {
+		fmt.Fprintln(environment.Stderr, "inspect Foundry Lab pseudonym key/output containment")
+		return ExitUnavailable
+	}
+	if keyContained {
+		return usageError(environment, "--pseudonym-key-file must not be inside --output")
+	}
+	pseudonymKey, err := foundrylab.LoadKey(parsed.PseudonymKeyFile)
+	if err != nil {
+		fmt.Fprintf(environment.Stderr, "load Foundry Lab pseudonym key: %v\n", err)
+		return ExitUnavailable
+	}
+	defer clear(pseudonymKey)
+
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	report, err := foundrylab.ExportSyntheticFixture(ctx, parsed.Fixture, foundrylab.SyntheticOptions{
+		OutputDir:    parsed.OutputDir,
+		PseudonymKey: pseudonymKey,
+		Force:        parsed.Force,
+		MaxRecords:   parsed.MaxRecords,
+		MaxBytes:     parsed.MaxBytes,
+	})
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+			fmt.Fprintln(environment.Stderr, "Foundry Lab fixture export cancelled; incomplete output was removed.")
+			return ExitUnavailable
+		}
+		fmt.Fprintf(environment.Stderr, "Foundry Lab fixture export: %v\n", err)
+		return ExitUnavailable
+	}
+	if jsonOutput {
+		writePrettyJSON(environment.Stdout, report)
+	} else {
+		writeFoundryLabReport(environment.Stdout, report)
+		fmt.Fprintln(environment.Stdout, "Source: explicit local synthetic fixture; no Overwatch runtime or Foundry service was contacted.")
+	}
+	return ExitOK
 }
 
 func runFoundryLabKeygen(environment Environment, args []string, jsonOutput bool) int {
@@ -87,6 +145,14 @@ func runFoundryLabExport(parent context.Context, environment Environment, cfg co
 	parsed, err := parseFoundryLabExportArgs(args, frozenNow)
 	if err != nil {
 		return usageError(environment, fmt.Sprintf("%v\n%s", err, foundryLabExportUsage))
+	}
+	keyContained, err := foundrylab.PathWithinDirectory(parsed.PseudonymKeyFile, parsed.OutputDir)
+	if err != nil {
+		fmt.Fprintln(environment.Stderr, "inspect Foundry Lab pseudonym key/output containment")
+		return ExitUnavailable
+	}
+	if keyContained {
+		return usageError(environment, "--pseudonym-key-file must not be inside --output")
 	}
 	pseudonymKey, err := foundrylab.LoadKey(parsed.PseudonymKeyFile)
 	if err != nil {
@@ -196,6 +262,46 @@ func parseFoundryLabExportArgs(args []string, frozenNow time.Time) (foundryLabEx
 	}, nil
 }
 
+func parseFoundryLabFixtureArgs(args []string) (foundryLabFixtureFlags, error) {
+	flags := flag.NewFlagSet("experimental foundry export-fixture", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	fixture := flags.String("fixture", "", "explicit synthetic REST fixture document")
+	output := flags.String("output", "", "destination bundle directory")
+	keyFile := flags.String("pseudonym-key-file", "", "owner-only local pseudonym key file")
+	force := flags.Bool("force", false, "replace an existing non-empty destination")
+	maxRecords := flags.Int("max-records", foundrylab.DefaultMaxRecords, "hard maximum emitted object and link records")
+	maxBytes := flags.Int64("max-bytes", foundrylab.DefaultMaxBytes, "hard maximum uncompressed bundle bytes")
+	if err := flags.Parse(args); err != nil {
+		return foundryLabFixtureFlags{}, err
+	}
+	if flags.NArg() != 0 {
+		return foundryLabFixtureFlags{}, errors.New("foundry fixture export does not accept positional arguments")
+	}
+	if strings.TrimSpace(*fixture) == "" {
+		return foundryLabFixtureFlags{}, errors.New("--fixture is required")
+	}
+	if strings.TrimSpace(*output) == "" {
+		return foundryLabFixtureFlags{}, errors.New("--output is required")
+	}
+	if strings.TrimSpace(*keyFile) == "" {
+		return foundryLabFixtureFlags{}, errors.New("--pseudonym-key-file is required")
+	}
+	if *maxRecords < 1 || *maxRecords > foundrylab.HardMaxRecords {
+		return foundryLabFixtureFlags{}, fmt.Errorf("--max-records must be between 1 and %d", foundrylab.HardMaxRecords)
+	}
+	if *maxBytes < 1 || *maxBytes > foundrylab.HardMaxBytes {
+		return foundryLabFixtureFlags{}, fmt.Errorf("--max-bytes must be between 1 and %d", foundrylab.HardMaxBytes)
+	}
+	return foundryLabFixtureFlags{
+		Fixture:          *fixture,
+		OutputDir:        *output,
+		PseudonymKeyFile: *keyFile,
+		Force:            *force,
+		MaxRecords:       *maxRecords,
+		MaxBytes:         *maxBytes,
+	}, nil
+}
+
 func writeFoundryLabReport(writer io.Writer, report foundrylab.Report) {
 	completeness := "partial"
 	if report.Complete {
@@ -203,6 +309,7 @@ func writeFoundryLabReport(writer io.Writer, report foundrylab.Report) {
 	}
 	fmt.Fprintf(writer, "Foundry Lab export %s (%s)\n", report.ExportID, completeness)
 	fmt.Fprintf(writer, "Time range: %s to %s\n", report.RequestedFrom, report.RequestedTo)
+	fmt.Fprintf(writer, "Source: %s (export time basis: %s)\n", report.SourceKind, report.ExportTimeBasis)
 	fmt.Fprintf(writer, "Privacy: %s\n", report.PrivacyMode)
 	names := make([]string, 0, len(report.DatasetCounts))
 	for name := range report.DatasetCounts {

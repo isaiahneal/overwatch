@@ -111,8 +111,20 @@ func validateBundle(ctx context.Context, root string) error {
 	if err := ensureJSONEOF(decoder); err != nil {
 		return fmt.Errorf("decode manifest trailer: %w", err)
 	}
-	if manifest.BundleSchemaVersion != BundleSchemaVersion || manifest.PrivacyMode != PrivacyMode || manifest.ExportID == "" {
-		return errors.New("manifest identity, schema version, or privacy mode is invalid")
+	if manifest.BundleSchemaVersion != BundleSchemaVersion {
+		return fmt.Errorf("unsupported bundle schema version %q; regenerate with the current exporter (expected %s)", manifest.BundleSchemaVersion, BundleSchemaVersion)
+	}
+	if manifest.PrivacyMode != PrivacyMode || manifest.ExportID == "" {
+		return errors.New("manifest identity or privacy mode is invalid")
+	}
+	if manifest.PseudonymAlgorithm != PseudonymAlgorithm {
+		return errors.New("manifest pseudonym algorithm is invalid")
+	}
+	if manifest.SourceKind != SourceKindAuthenticatedREST && manifest.SourceKind != SourceKindSyntheticFixture {
+		return errors.New("manifest source kind is invalid")
+	}
+	if err := validateManifestProvenance(manifest); err != nil {
+		return err
 	}
 	if manifest.TransactionallyConsistent || manifest.CutoffEnforced {
 		return errors.New("Phase 1 manifest overstates snapshot guarantees")
@@ -193,12 +205,17 @@ func validateBundle(ctx context.Context, root string) error {
 		if dataset.Complete == (dataset.PartialReason != "") {
 			return fmt.Errorf("dataset %s has inconsistent completeness metadata", dataset.Name)
 		}
-		rows, ids, err := validateJSONLFile(ctx, root, manifest.ExportID, dataset.Name, dataset.Path, dataset.SchemaPath)
+		rows, ids, records, err := validateJSONLObjectFile(ctx, root, manifest.ExportID, dataset.Name, dataset.Path, dataset.SchemaPath, dataset.Name == "export_snapshots")
 		if err != nil {
 			return err
 		}
 		if rows != dataset.RecordCount || manifest.RecordCounts[dataset.Name] != rows {
 			return fmt.Errorf("dataset %s row count does not match manifest", dataset.Name)
+		}
+		if dataset.Name == "export_snapshots" {
+			if err := validateExportSnapshotProvenance(manifest, records); err != nil {
+				return err
+			}
 		}
 		objectIDs[dataset.Name] = ids
 	}
@@ -270,6 +287,14 @@ func validateManifestOutputs(manifest Manifest) (map[string]bool, error) {
 			return nil, err
 		}
 	}
+	if len(seenNames) != len(outputSchemaDefinitions) {
+		for name := range outputSchemaDefinitions {
+			if !seenNames[name] {
+				return nil, fmt.Errorf("manifest omits required output %s", name)
+			}
+		}
+		return nil, errors.New("manifest output inventory does not match the strict catalog")
+	}
 	if manifest.Complete && incompleteOutput {
 		return nil, errors.New("complete manifest contains an incomplete output")
 	}
@@ -279,18 +304,17 @@ func validateManifestOutputs(manifest Manifest) (map[string]bool, error) {
 	return payloadFiles, nil
 }
 
-func validateJSONLFile(ctx context.Context, root, exportID, name, relativePath, schemaPath string) (int, map[string]bool, error) {
-	rows, ids, _, err := validateJSONL(ctx, root, exportID, name, relativePath, schemaPath, false)
-	return rows, ids, err
+func validateJSONLObjectFile(ctx context.Context, root, exportID, name, relativePath, schemaPath string, retainRows bool) (int, map[string]bool, []map[string]any, error) {
+	return validateJSONL(ctx, root, exportID, name, relativePath, schemaPath, false, retainRows)
 }
 
 func validateJSONLLinkFile(ctx context.Context, root, exportID, name, relativePath, schemaPath string) (int, map[string]bool, []map[string]any, error) {
-	return validateJSONL(ctx, root, exportID, name, relativePath, schemaPath, true)
+	return validateJSONL(ctx, root, exportID, name, relativePath, schemaPath, true, true)
 }
 
-func validateJSONL(ctx context.Context, root, exportID, name, relativePath, schemaPath string, retainRows bool) (int, map[string]bool, []map[string]any, error) {
+func validateJSONL(ctx context.Context, root, exportID, name, relativePath, schemaPath string, link, retainRows bool) (int, map[string]bool, []map[string]any, error) {
 	definition, exists := schemaDefinition(name)
-	if !exists || definition.Path != relativePath || definition.SchemaPath != schemaPath || definition.Link != retainRows {
+	if !exists || definition.Path != relativePath || definition.SchemaPath != schemaPath || definition.Link != link {
 		return 0, nil, nil, fmt.Errorf("%s does not match the supported output catalog", name)
 	}
 	if !safeBundlePath(relativePath) || !safeBundlePath(schemaPath) {
@@ -350,6 +374,113 @@ func validateJSONL(ctx context.Context, root, exportID, name, relativePath, sche
 		return 0, nil, nil, fmt.Errorf("read %s JSONL: %w", name, err)
 	}
 	return rows, ids, records, nil
+}
+
+func validateManifestProvenance(manifest Manifest) error {
+	wantBasis := ExportTimeBasisWallClock
+	if manifest.SourceKind == SourceKindSyntheticFixture {
+		wantBasis = ExportTimeBasisFixtureUpper
+	}
+	if manifest.ExportTimeBasis != wantBasis {
+		return fmt.Errorf("manifest source kind %s requires export_time_basis=%s", manifest.SourceKind, wantBasis)
+	}
+	timestamps := map[string]string{
+		"created_at":          manifest.CreatedAt,
+		"export_started_at":   manifest.ExportStartedAt,
+		"export_completed_at": manifest.ExportCompletedAt,
+		"requested_from":      manifest.RequestedFrom,
+		"requested_to":        manifest.RequestedTo,
+		"effective_from":      manifest.EffectiveFrom,
+		"effective_to":        manifest.EffectiveTo,
+	}
+	parsed := make(map[string]time.Time, len(timestamps))
+	for name, value := range timestamps {
+		if !strings.HasSuffix(value, "Z") {
+			return fmt.Errorf("manifest %s is not a UTC timestamp", name)
+		}
+		instant, err := time.Parse(time.RFC3339Nano, value)
+		if err != nil {
+			return fmt.Errorf("manifest %s is not an RFC3339 timestamp", name)
+		}
+		parsed[name] = instant
+	}
+	if !parsed["created_at"].Equal(parsed["export_completed_at"]) || parsed["export_started_at"].After(parsed["export_completed_at"]) {
+		return errors.New("manifest export timestamps are internally inconsistent")
+	}
+	if !parsed["requested_from"].Before(parsed["requested_to"]) {
+		return errors.New("manifest requested interval must be non-empty and ordered")
+	}
+	if !parsed["effective_from"].Equal(parsed["requested_from"]) || !parsed["effective_to"].Equal(parsed["requested_to"]) {
+		return errors.New("Phase 1 manifest effective interval must equal the requested interval")
+	}
+	if manifest.SourceKind == SourceKindSyntheticFixture {
+		upper := parsed["requested_to"]
+		for _, name := range []string{"created_at", "export_started_at", "export_completed_at"} {
+			if !parsed[name].Equal(upper) {
+				return fmt.Errorf("synthetic manifest %s must equal requested_to under %s", name, ExportTimeBasisFixtureUpper)
+			}
+		}
+	}
+	return nil
+}
+
+func validateExportSnapshotProvenance(manifest Manifest, records []map[string]any) error {
+	if len(records) != 1 {
+		return fmt.Errorf("export_snapshots contains %d rows; expected exactly 1", len(records))
+	}
+	record := records[0]
+	stringFields := map[string]string{
+		"source_kind":           manifest.SourceKind,
+		"export_time_basis":     manifest.ExportTimeBasis,
+		"requested_from":        manifest.RequestedFrom,
+		"requested_to":          manifest.RequestedTo,
+		"effective_from":        manifest.EffectiveFrom,
+		"effective_to":          manifest.EffectiveTo,
+		"privacy_mode":          manifest.PrivacyMode,
+		"source_server_version": manifest.SourceServerVersion,
+		"source_api_version":    manifest.SourceAPIVersion,
+	}
+	for field, expected := range stringFields {
+		if record[field] != expected {
+			return fmt.Errorf("export_snapshots field %s does not match manifest", field)
+		}
+	}
+	boolFields := map[string]bool{
+		"complete":                   manifest.Complete,
+		"transactionally_consistent": manifest.TransactionallyConsistent,
+		"cutoff_enforced":            manifest.CutoffEnforced,
+	}
+	for field, expected := range boolFields {
+		if record[field] != expected {
+			return fmt.Errorf("export_snapshots field %s does not match manifest", field)
+		}
+	}
+	if record["created_at"] != manifest.ExportStartedAt {
+		return errors.New("export_snapshots created_at does not match manifest export_started_at")
+	}
+	countFields := map[string]string{
+		"asset_count":         "assets",
+		"flow_count":          "flows",
+		"alert_count":         "alerts",
+		"investigation_count": "investigations",
+		"evidence_count":      "investigation_evidence",
+		"scan_count":          "scans",
+		"sensor_count":        "sensors",
+		"domain_count":        "domains",
+	}
+	for field, output := range countFields {
+		number, ok := record[field].(json.Number)
+		count, err := strconv.Atoi(string(number))
+		if !ok || err != nil || count != manifest.RecordCounts[output] {
+			return fmt.Errorf("export_snapshots field %s does not match manifest record count", field)
+		}
+	}
+	warningNumber, ok := record["warning_count"].(json.Number)
+	warningCount, err := strconv.Atoi(string(warningNumber))
+	if !ok || err != nil || warningCount != len(manifest.Warnings) {
+		return errors.New("export_snapshots field warning_count does not match manifest warnings")
+	}
+	return nil
 }
 
 func validateRecordMap(name, exportID string, schema jsonSchema, record map[string]any) (string, error) {

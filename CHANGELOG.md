@@ -4,6 +4,11 @@ All notable changes to Overwatch are documented here.
 
 ## Unreleased
 
+- Added an offline, reproducible Foundry Lab workflow for the synthetic fixture,
+  with source provenance, bundle validation, and evaluation scoring.
+- Bound the Vite development server to loopback and restricted the Docker build
+  context to production build inputs.
+
 - Refreshed the GitHub landing and contributor surface with a synthetic-data
   console image, concise capability and safety guidance, security/support/
   contribution policies, structured issue and pull-request templates,

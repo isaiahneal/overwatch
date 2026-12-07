@@ -5,6 +5,10 @@
 bin/
 coverage/
 output/playwright/
+/output/foundry-lab-synthetic/
+/experiments/foundry/evaluation/timing.csv
+/experiments/foundry/evaluation/safety-setup-ledger.csv
+/experiments/foundry/evaluation/FINAL_REPORT.md
 .playwright-cli/
 /overwatch-foundry-export/
 dist/

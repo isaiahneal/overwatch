@@ -1,6 +1,6 @@
 // Package foundrylab builds an isolated, privacy-preserving snapshot bundle
-// from the public Overwatch REST API. It deliberately has no database,
-// control-plane, sensor, or Foundry client dependency.
+// from either the authenticated Overwatch REST API or an explicitly synthetic
+// local fixture. It has no database, sensor, or Foundry client dependency.
 package foundrylab
 
 import (
@@ -9,9 +9,14 @@ import (
 )
 
 const (
-	BundleSchemaVersion = "1.0.0"
+	BundleSchemaVersion = "2.0.0"
 	PrivacyMode         = "strict"
 	PseudonymAlgorithm  = "HMAC-SHA-256"
+
+	SourceKindAuthenticatedREST = "authenticated_rest_api"
+	SourceKindSyntheticFixture  = "synthetic_fixture"
+	ExportTimeBasisWallClock    = "wall_clock"
+	ExportTimeBasisFixtureUpper = "fixture_window_upper_bound"
 
 	DefaultMaxRecords = 100_000
 	HardMaxRecords    = 1_000_000
@@ -19,8 +24,9 @@ const (
 	HardMaxBytes      = int64(1 << 30)
 )
 
-// Source is the narrow command-layer adapter to Overwatch's existing
-// authenticated REST client. Paths are canonical /api/v1 paths.
+// Source is the narrow read-only input contract. The live command adapter uses
+// Overwatch's authenticated REST client; the offline evaluator uses only an
+// explicitly synthetic in-memory fixture. Paths are canonical /api/v1 paths.
 type Source interface {
 	GetJSON(context.Context, string, any) error
 	GetBytes(context.Context, string, int64) ([]byte, error)
@@ -37,18 +43,29 @@ type Options struct {
 	MaxBytes     int64
 	Now          func() time.Time
 	ExportID     string
+	// validateStagedBundle is reserved for package-owned offline sources that
+	// need additional fail-closed checks before the atomic install step.
+	validateStagedBundle func(string) error
+	// sourceKind is package-owned provenance. Callers of the public REST export
+	// cannot relabel their source; the offline fixture exporter sets it itself.
+	sourceKind string
+	// exportTimeBasis is package-owned provenance. Live exports use wall-clock
+	// timestamps; deterministic fixtures use their declared upper window bound.
+	exportTimeBasis string
 }
 
 type Report struct {
-	ExportID      string         `json:"export_id"`
-	RequestedFrom string         `json:"requested_from"`
-	RequestedTo   string         `json:"requested_to"`
-	PrivacyMode   string         `json:"privacy_mode"`
-	DatasetCounts map[string]int `json:"dataset_counts"`
-	Complete      bool           `json:"complete"`
-	TotalBytes    int64          `json:"total_bytes"`
-	Destination   string         `json:"destination"`
-	Warnings      []string       `json:"warnings"`
+	ExportID        string         `json:"export_id"`
+	RequestedFrom   string         `json:"requested_from"`
+	RequestedTo     string         `json:"requested_to"`
+	SourceKind      string         `json:"source_kind"`
+	ExportTimeBasis string         `json:"export_time_basis"`
+	PrivacyMode     string         `json:"privacy_mode"`
+	DatasetCounts   map[string]int `json:"dataset_counts"`
+	Complete        bool           `json:"complete"`
+	TotalBytes      int64          `json:"total_bytes"`
+	Destination     string         `json:"destination"`
+	Warnings        []string       `json:"warnings"`
 }
 
 type UnsupportedDataset struct {
@@ -92,6 +109,8 @@ type Manifest struct {
 	RequestedTo               string               `json:"requested_to"`
 	EffectiveFrom             string               `json:"effective_from"`
 	EffectiveTo               string               `json:"effective_to"`
+	SourceKind                string               `json:"source_kind"`
+	ExportTimeBasis           string               `json:"export_time_basis"`
 	SourceServerVersion       string               `json:"source_server_version"`
 	SourceRevision            string               `json:"source_revision,omitempty"`
 	SourceAPIVersion          string               `json:"source_api_version"`
@@ -121,6 +140,8 @@ type ExportSnapshotRecord struct {
 	recordBase
 	ID                        string `json:"id"`
 	CreatedAt                 string `json:"created_at"`
+	SourceKind                string `json:"source_kind"`
+	ExportTimeBasis           string `json:"export_time_basis"`
 	RequestedFrom             string `json:"requested_from"`
 	RequestedTo               string `json:"requested_to"`
 	EffectiveFrom             string `json:"effective_from"`

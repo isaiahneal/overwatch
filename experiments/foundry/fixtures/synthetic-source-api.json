@@ -16,6 +16,11 @@
     "operator@example.test",
     "/private/path/example"
   ],
+  "additional_forbidden_output_literals": [
+    "1:synthetic-shared-community-id",
+    "t13d1516h2_8daaf6152771_02713d6af862",
+    "99.0-secret"
+  ],
   "expected_semantics": {
     "cursor_backed_collections": {
       "assets": 2,
