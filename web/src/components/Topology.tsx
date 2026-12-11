@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import {
   ArrowDownLeft,
   ArrowRight,
@@ -197,7 +197,9 @@ export function Topology({
                 <NodeIcon node={node} />
               </span>
               <span className="field-node-label">
-                <strong>{endpointLabel(node.endpoint)}</strong>
+                <strong title={endpointLabel(node.endpoint)}>
+                  {breakableLabel(endpointLabel(node.endpoint))}
+                </strong>
                 <small>{nodeMetadata(node.endpoint, node.kind, node.addresses.length)}</small>
               </span>
             </button>
@@ -573,7 +575,19 @@ function edgeWidth(flow: Flow, flows: Flow[], metric: FlowMetric): number {
           : flowVolume(candidate),
     ),
   );
-  return 1.5 + Math.sqrt(value / maximum) * 4.5;
+  return 1 + Math.sqrt(value / maximum) * 2.5;
+}
+
+/** Offers a line break after each dot so long hostnames wrap at label boundaries. */
+function breakableLabel(label: string): ReactNode {
+  const parts = label.split(/(?<=\.)/);
+  if (parts.length < 2) return label;
+  return parts.map((part, index) => (
+    <Fragment key={index}>
+      {part}
+      {index < parts.length - 1 && <wbr />}
+    </Fragment>
+  ));
 }
 
 function edgeScope(flow: Flow): string {

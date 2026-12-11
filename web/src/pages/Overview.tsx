@@ -91,7 +91,6 @@ export function Overview({
           label="Active assets"
           value={summary.active_assets}
           detail={`${String(summary.new_assets)} new in 24 hours`}
-          tone="mint"
           onClick={() => navigate('assets')}
         />
         <Metric
@@ -104,7 +103,7 @@ export function Overview({
               ? `${String(queue.filter((item) => item.risk_score >= 80).length)} critical priority`
               : `${String(summary.open_alerts)} open signals`
           }
-          tone="amber"
+          tone={queue.some((item) => item.risk_score >= 80) ? 'critical' : undefined}
           onClick={() => navigate('investigations')}
         />
         <Metric
@@ -113,7 +112,6 @@ export function Overview({
           value={flows.length}
           hasMore={moreFlows}
           detail="Recent conversations"
-          tone="blue"
           onClick={() => navigate('flows')}
         />
         <Metric
@@ -121,7 +119,7 @@ export function Overview({
           label="Sensor drops"
           value={summary.sensor_packet_drops}
           detail={sensor ? 'Cumulative across sensors' : 'Awaiting sensor data'}
-          tone={summary.sensor_packet_drops > 0 ? 'amber' : 'violet'}
+          tone={summary.sensor_packet_drops > 0 ? 'warning' : undefined}
           onClick={() => navigate('sensors')}
         />
       </section>
@@ -314,12 +312,12 @@ function Metric({
   label: string;
   value: number;
   detail: string;
-  tone: string;
+  tone?: 'warning' | 'critical' | undefined;
   hasMore?: boolean;
   onClick: () => void;
 }) {
   return (
-    <button type="button" className={`metric-card ${tone}`} onClick={onClick}>
+    <button type="button" className={`metric-card${tone ? ` ${tone}` : ''}`} onClick={onClick}>
       <span className="metric-icon">
         <Icon aria-hidden="true" />
       </span>

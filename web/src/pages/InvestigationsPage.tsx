@@ -88,7 +88,7 @@ export function InvestigationsPage({
         <SummaryMetric
           label="High priority"
           value={items.filter((item) => item.risk_score >= 70).length}
-          tone="risk"
+          tone={items.some((item) => item.risk_score >= 70) ? 'risk' : undefined}
         />
         <SummaryMetric label="Suppressed" value={items.filter((item) => item.suppressed).length} />
         <SummaryMetric
@@ -257,7 +257,12 @@ function InvestigationDetail({
     <article className="investigation-detail" aria-label="Investigation detail">
       <header className="investigation-hero">
         <div className="investigation-title-block">
-          <span className="eyebrow">{investigation.correlation_key || investigation.id}</span>
+          <code
+            className="investigation-key"
+            title={investigation.correlation_key || investigation.id}
+          >
+            {investigation.correlation_key || investigation.id}
+          </code>
           <h2>{investigation.title}</h2>
           <p>{investigation.summary}</p>
           <div className="investigation-chips">
@@ -564,7 +569,15 @@ function RiskGauge({ score, compact = false }: { score: number; compact?: boolea
   );
 }
 
-function SummaryMetric({ label, value, tone }: { label: string; value: number; tone?: string }) {
+function SummaryMetric({
+  label,
+  value,
+  tone,
+}: {
+  label: string;
+  value: number;
+  tone?: string | undefined;
+}) {
   return (
     <div className={tone}>
       <span>{label}</span>
