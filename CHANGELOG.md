@@ -4,6 +4,12 @@ All notable changes to Overwatch are documented here.
 
 ## Unreleased
 
+- Calmed the operator console: one neutral palette with color reserved for
+  health and severity, a 24px heading scale, an investigation header whose risk
+  ring no longer collides with long correlation keys, Network Field hostnames
+  that wrap instead of truncating, and heading focus that announces each page
+  without drawing a box.
+
 - Put actionable investigations first on the overview. Cases open directly from
   their priority row, retain their risk score on mobile, and stay visible with
   a refresh warning when a background request fails.

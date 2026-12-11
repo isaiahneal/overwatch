@@ -13,7 +13,7 @@ contributed to its score.
 [Architecture](docs/architecture/overview.md) · [API](docs/api/README.md) ·
 [Security](SECURITY.md)
 
-![Overwatch console showing a synthetic network overview](docs/assets/overwatch-console.png)
+![Overwatch console showing a synthetic investigation with its score breakdown and linked evidence](docs/assets/overwatch-console.png)
 
 *The console shows synthetic traffic. A new installation starts empty.*
 
