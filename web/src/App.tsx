@@ -207,8 +207,6 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <div className="ambient ambient-one" />
-      <div className="ambient ambient-two" />
       <aside
         ref={sidebarRef}
         id="primary-navigation"
@@ -217,11 +215,10 @@ export function App() {
         <div className="brand">
           <span className="brand-mark">
             <CloudFog aria-hidden="true" />
-            <i />
           </span>
           <span>
             <strong>Overwatch</strong>
-            <small>Overwatch · v1.3.1</small>
+            <small>v1.3.1</small>
           </span>
           <button
             type="button"

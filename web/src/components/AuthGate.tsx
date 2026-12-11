@@ -182,13 +182,10 @@ function LoginPage({ onLogin }: { onLogin: (password: string) => Promise<void> }
 
   return (
     <main className="auth-screen">
-      <div className="auth-ambient auth-ambient-one" />
-      <div className="auth-ambient auth-ambient-two" />
       <section className="auth-card login-card" aria-labelledby="login-title">
         <div className="auth-brand">
           <span className="auth-mark">
             <CloudFog aria-hidden="true" />
-            <i />
           </span>
           <span>
             <strong>Overwatch</strong>
