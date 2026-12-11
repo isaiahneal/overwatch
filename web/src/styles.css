@@ -85,7 +85,8 @@ body {
 }
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
 }
 code,
@@ -109,6 +110,12 @@ select:focus-visible,
 [tabindex='-1']:focus,
 [tabindex='-1']:focus-visible {
   outline: none;
+}
+/* Fields that draw their own frame (and drop the native outline) show focus on that frame. */
+.search-field:focus-within,
+.flow-search:focus-within,
+.toolbar-select:focus-within {
+  border-color: rgba(var(--accent-rgb), 0.7);
 }
 button:disabled {
   cursor: wait;
@@ -1760,7 +1767,7 @@ button:disabled {
   margin-bottom: 11px;
   color: #7e899b;
   font-size: 8px;
-  font-weight: 650;
+  font-weight: 500;
 }
 .scan-composer input,
 .scan-composer select {
@@ -1772,6 +1779,7 @@ button:disabled {
   background: var(--surface-inset);
   color: var(--text-strong);
   font-size: 10px;
+  font-weight: 400;
 }
 .scan-composer input:focus,
 .scan-composer select:focus {
@@ -4844,7 +4852,12 @@ button:disabled {
 .conversation-time {
   color: var(--text-muted);
   font-size: 10px;
+}
+.direction-cell {
   text-transform: capitalize;
+}
+.conversation-time {
+  font-variant-numeric: tabular-nums;
 }
 .volume-cell {
   display: grid;
